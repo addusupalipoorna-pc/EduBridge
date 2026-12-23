@@ -1,0 +1,30 @@
+# Environment & secret files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+
+# Firebase & runtime logs
+.firebase/
+firestore-debug.log
+firebase-debug.log
+backend/migration_report.json
+
+# Python & Node artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+playwright-report/
+test-results/
+
+# Local SQLite databases & ML runtime storage
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+ml-service/storage/uploads/

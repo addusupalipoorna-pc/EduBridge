@@ -36,9 +36,13 @@ export default function TeacherDashboard() {
   const { theme } = useTheme();
   const isLight = theme === "light";
 
-  const [activeTab, setActiveTab] = useState("overview"); // "overview" | "ai-logs"
+  const [activeTab, setActiveTab] = useState("overview"); // "overview" | "ai-logs" | "governance"
   const [students, setStudents] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [adminReviews, setAdminReviews] = useState([]);
+  const [cohortStats, setCohortStats] = useState(null);
+  const [govLoading, setGovLoading] = useState(false);
+  const [govMsg, setGovMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [logsLoading, setLogsLoading] = useState(false);
   const [filter, setFilter] = useState("all");
@@ -56,8 +60,46 @@ export default function TeacherDashboard() {
   useEffect(() => {
     if (activeTab === "ai-logs") {
       fetchAiLogs();
+    } else if (activeTab === "governance") {
+      fetchGovernance();
     }
   }, [activeTab]);
+
+  async function fetchGovernance() {
+    setGovLoading(true);
+    try {
+      const data = await api.adminReviews();
+      setAdminReviews(data.reviews || []);
+      setCohortStats(data.cohort || null);
+    } catch (err) {
+      setGovMsg(err.message || "Failed to load governance queue.");
+    } finally {
+      setGovLoading(false);
+    }
+  }
+
+  async function handleResolveReview(reviewId, decision) {
+    try {
+      await api.adminResolveReview(reviewId, {
+        decision,
+        overrideScore: decision === "overridden" ? 100 : undefined,
+      });
+      setGovMsg(`Updated review ${reviewId} to "${decision}".`);
+      fetchGovernance();
+    } catch (err) {
+      setGovMsg(err.message || "Failed to update review.");
+    }
+  }
+
+  async function handleAdminCleanup() {
+    try {
+      const res = await api.adminCleanup();
+      setGovMsg(`Retention policy cleanup complete: evaluated ${res.usersEvaluated} user(s), purged ${res.recordsDeleted} expired record(s).`);
+      fetchGovernance();
+    } catch (err) {
+      setGovMsg(err.message || "Cleanup failed.");
+    }
+  }
 
   async function fetchAiLogs() {
     setLogsLoading(true);
@@ -146,6 +188,18 @@ export default function TeacherDashboard() {
                 }`}
               >
                 🤖 AI Tutor Inquiry Monitor
+              </button>
+              <button
+                onClick={() => setActiveTab("governance")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === "governance"
+                    ? "bg-violet-600 text-white shadow-md"
+                    : isLight
+                    ? "text-slate-600 hover:text-slate-900"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                ⚖️ AI Review &amp; Governance
               </button>
             </div>
           </div>
@@ -313,6 +367,82 @@ export default function TeacherDashboard() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ═════════════════════════════════════════════════════════════════ */}
+          {/* TAB 3: HUMAN REVIEW QUEUE & COHORT DATA GOVERNANCE                */}
+          {/* ═════════════════════════════════════════════════════════════════ */}
+          {activeTab === "governance" && (
+            <div className="space-y-5 animate-fadeIn">
+              <div className={`p-5 rounded-3xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                isLight ? "bg-white border-slate-200" : "bg-[#121829] border-slate-800"
+              }`}>
+                <div>
+                  <h3 className="font-display font-bold text-base">Cohort Validation &amp; Retention Policy Controls</h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Completed Delayed Recall Observations:{" "}
+                    <strong className="text-cyan-400">
+                      {cohortStats?.completedRecallObservations ?? 0}/{cohortStats?.mlValidationTarget ?? 25}
+                    </strong>{" "}
+                    ({cohortStats?.mlReady ? "Validated Student Data Ready" : "Experimental Status"}) · Total Users:{" "}
+                    <strong>{cohortStats?.totalUsers ?? students.length}</strong>
+                  </p>
+                </div>
+                <button
+                  onClick={handleAdminCleanup}
+                  className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer self-start"
+                >
+                  Run Global Retention Cleanup
+                </button>
+              </div>
+
+              {govMsg && (
+                <div className="p-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold">
+                  {govMsg}
+                </div>
+              )}
+
+              {govLoading ? (
+                <p className="text-xs text-slate-400">Loading human review queue...</p>
+              ) : adminReviews.length === 0 ? (
+                <div className={`p-10 text-center rounded-3xl border ${isLight ? "bg-white border-slate-200" : "bg-[#121829] border-slate-800 text-slate-400"}`}>
+                  <p className="font-bold text-sm">No AI human-review flags in queue.</p>
+                  <p className="text-xs mt-1">Student flags from Quiz Studio, Retention AI, or Privacy page appear here.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {adminReviews.map((rev) => (
+                    <div key={rev.id} className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isLight ? "bg-white border-slate-200" : "bg-[#121829] border-slate-800"
+                    }`}>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                            {rev.target_type} · {rev.decision}
+                          </span>
+                          <span className="text-xs font-bold">{rev.student_name} ({rev.student_email})</span>
+                        </div>
+                        <p className="text-xs text-slate-400">Target: <code className="font-mono">{rev.target_id}</code> — {rev.reviewer_note || "No note"}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onClick={() => handleResolveReview(rev.id, "approved")}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-400 text-xs font-bold"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => handleResolveReview(rev.id, "overridden")}
+                          className="px-3 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/30 text-violet-400 text-xs font-bold"
+                        >
+                          Override (100%)
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

@@ -1274,47 +1274,6 @@ function FinalCTA() {
   );
 }
 
-// ─── Demo Accounts ────────────────────────────────────────────────────────────
-function DemoAccounts() {
-  return (
-    <Reveal className="max-w-7xl mx-auto px-5 lg:px-8 pb-10">
-      <div
-        className="rounded-2xl border border-border/45 p-5"
-        style={{ background: "rgba(15,21,38,0.7)" }}
-      >
-        <div className="flex items-center gap-2 mb-4">
-          <span className="h-1.5 w-1.5 rounded-full bg-mint animate-pulseGlow" />
-          <p className="text-[10px] text-ink-faint font-mono uppercase tracking-widest">
-            Demo Accounts (pre-seeded)
-          </p>
-        </div>
-        <div className="grid sm:grid-cols-2 gap-3">
-          {[
-            { role: "Student", email: "student@edubridge.ai", color: "#8B6BFF" },
-            { role: "Teacher", email: "teacher@edubridge.ai", color: "#2DD4E8" },
-          ].map((a) => (
-            <Link
-              to="/login"
-              key={a.role}
-              className="rounded-xl border p-4 transition-all duration-200 hover:scale-[1.01] block"
-              style={{
-                borderColor: `${a.color}22`,
-                background: `${a.color}06`,
-              }}
-            >
-              <p className="text-sm font-semibold mb-1" style={{ color: a.color }}>
-                {a.role}
-              </p>
-              <p className="text-xs text-ink-muted font-mono">{a.email}</p>
-              <p className="text-xs text-ink-faint font-mono">password123</p>
-            </Link>
-          ))}
-        </div>
-      </div>
-    </Reveal>
-  );
-}
-
 // ─── Footer ───────────────────────────────────────────────────────────────────
 function Footer() {
   return (
@@ -1375,7 +1334,6 @@ export default function Landing() {
         <TeacherImpact />
         <RoadmapPreview />
         <FinalCTA      />
-        <DemoAccounts  />
       </main>
       <Footer />
     </div>

@@ -1,224 +1,188 @@
-const BASE = import.meta.env.VITE_API_BASE_URL || "/api";
+import { getActiveFirebaseIdToken } from "../firebase.js";
+
+const BASE = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || "/api";
 
 function getToken() {
-  return localStorage.getItem("edubridge_token") || "demo_token_learner";
+  return localStorage.getItem("edubridge_token") || "";
+}
+
+async function resolveAuthToken() {
+  const fbToken = await getActiveFirebaseIdToken();
+  return fbToken || getToken();
 }
 
 async function request(path, options = {}) {
-  const token = getToken();
-  try {
-    const res = await fetch(`${BASE}${path}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(options.headers || {}),
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
+  const token = await resolveAuthToken();
+  const res = await fetch(`${BASE}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
 
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    // Network or static deployment fallback
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
   }
-
-  // Graceful client fallback for standalone static deployment on Vercel
-  return handleStaticFallback(path, options);
+  return data;
 }
 
-// ─── Standalone Vercel Fallback Handlers ───────────────────────────────────────
-function handleStaticFallback(path, options = {}) {
-  const method = (options.method || "GET").toUpperCase();
-  const body = options.body || {};
-
-  // Auth me
-  if (path === "/auth/me") {
-    const role = localStorage.getItem("edubridge_role") || "student";
-    return {
-      user: {
-        id: "u_static_user",
-        name: localStorage.getItem("edubridge_name") || (role === "teacher" ? "Dr. Rao" : "Addusupalipoorna"),
-        email: localStorage.getItem("edubridge_email") || (role === "teacher" ? "teacher@edubridge.ai" : "addusupalipoorna@gmail.com"),
-        role,
-        skill_level: "beginner",
-        career_goal: "Python Developer",
-        preferred_language: "en",
-        daily_time_minutes: 30,
-        streak: 5,
-        xp: 1425,
-      },
-    };
+async function requestForm(path, formData) {
+  const token = await resolveAuthToken();
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: formData,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Upload failed (${res.status})`);
   }
-
-  // Auth Login / Signup / Social
-  if (path === "/auth/login" || path === "/auth/signup" || path === "/auth/social") {
-    const role = body.role || (body.email && body.email.includes("teacher") ? "teacher" : "student");
-    const name = body.name || (body.email ? body.email.split("@")[0] : "Learner");
-    const email = body.email || "addusupalipoorna@gmail.com";
-
-    localStorage.setItem("edubridge_token", "jwt_token_" + Date.now());
-    localStorage.setItem("edubridge_role", role);
-    localStorage.setItem("edubridge_name", name);
-    localStorage.setItem("edubridge_email", email);
-
-    return {
-      token: "jwt_token_" + Date.now(),
-      user: {
-        id: "u_" + Date.now(),
-        name,
-        email,
-        role,
-        skill_level: "beginner",
-        career_goal: "Python Developer",
-        preferred_language: "en",
-        daily_time_minutes: 30,
-        streak: 5,
-        xp: 1425,
-      },
-    };
-  }
-
-  // Dashboard summary
-  if (path === "/dashboard/summary") {
-    return {
-      user: {
-        name: localStorage.getItem("edubridge_name") || "Addusupalipoorna",
-        role: localStorage.getItem("edubridge_role") || "student",
-      },
-      currentTopic: {
-        id: "python-functions",
-        title: "Functions & Scope",
-        masteryPct: 78,
-      },
-      progressPct: 78,
-      problemsSolved: 42,
-      skillMastery: [
-        { subject: "Python Core", score: 78 },
-        { subject: "Algorithms & Logic", score: 45 },
-        { subject: "Web APIs & Requests", score: 60 },
-      ],
-      atRiskCount: 2,
-    };
-  }
-
-  // Roadmap
-  if (path === "/topics/roadmap/mine") {
-    return {
-      topics: [
-        { id: "python-basics", title: "Python Basics", status: "completed", progress: 100 },
-        { id: "python-variables", title: "Variables", status: "completed", progress: 100 },
-        { id: "python-functions", title: "Functions & Scope", status: "current", progress: 78 },
-        { id: "python-lists-loops", title: "Loops & Lists", status: "completed", progress: 100 },
-        { id: "python-dicts-oop", title: "Dicts & OOP", status: "locked", progress: 0 },
-        { id: "python-apis-projects", title: "APIs & Capstone", status: "locked", progress: 0 },
-      ],
-    };
-  }
-
-  // AI Tutor Ask
-  if (path === "/tutor/ask") {
-    const q = (body.question || "").toLowerCase();
-    const topicId = body.topicId || "python-functions";
-
-    let answer = `### ✦ EduBridge AI Tutor\n\nHere is a comprehensive breakdown for **"${body.question || 'Concept'}"**:\n\n1. **Core Concept**: Always structure your solution with clear inputs, operations, and return values.\n2. **Best Practice**: Keep functions modular and pure when possible.\n\n\`\`\`python\ndef solve(data):\n    # Process input securely\n    return [item.strip() for item in data if item]\n\`\`\``;
-
-    if (q.includes("print") || q.includes("return")) {
-      answer = `### ✦ Return vs Print in Functions\n\n* \`print()\` displays information to the console terminal for the human programmer to see.\n* \`return\` sends a computed value **back to the caller**, allowing the result to be stored in a variable and used later in your program.\n\n\`\`\`python\ndef calculate_tax(subtotal):\n    return subtotal * 0.18  # Returns value to caller\n\ntax = calculate_tax(100)    # tax is now 18.0\nprint("Tax:", tax)          # Output: Tax: 18.0\n\`\`\``;
-    } else if (q.includes("pointer") || q.includes("memory") || q.includes(" c ")) {
-      answer = `### ⚙️ Pointers & Memory in C\n\nA pointer is a variable that stores the **memory address** of another variable.\n\n\`\`\`c\nint num = 42;\nint *ptr = &num; // ptr stores address of num\nprintf("Value: %d\\n", *ptr); // Dereferences ptr -> 42\n\`\`\``;
-    }
-
-    return {
-      text: answer,
-      grounded: true,
-      sources: [
-        { title: "EduBridge AI Curriculum", url: "https://edubridge.ai" },
-        { title: "Official Documentation Reference", url: "https://docs.python.org/3/" },
-      ],
-    };
-  }
-
-  // Code Execution
-  if (path === "/execute") {
-    const code = body.code || "";
-    return {
-      success: true,
-      stdout: "Program executed successfully.\n[Output matches expected signature]",
-      stderr: "",
-      executionTimeMs: 42,
-    };
-  }
-
-  // Class gaps (Teacher)
-  if (path === "/gaps/class") {
-    return {
-      students: [
-        {
-          id: "u_1",
-          name: "Addusupalipoorna",
-          email: "addusupalipoorna@gmail.com",
-          risk: "on_track",
-          mastery_score: 78,
-          weakest_concept: "Recursion & Trees",
-          last_active: "Just now",
-        },
-        {
-          id: "u_2",
-          name: "Alex Morgan",
-          email: "student@edubridge.ai",
-          risk: "medium",
-          mastery_score: 62,
-          weakest_concept: "List Comprehensions",
-          last_active: "10 mins ago",
-        },
-        {
-          id: "u_3",
-          name: "Jordan Lee",
-          email: "jordan@edubridge.ai",
-          risk: "high",
-          mastery_score: 38,
-          weakest_concept: "Function Return vs Print",
-          last_active: "2 hours ago",
-        },
-      ],
-    };
-  }
-
-  return { success: true };
+  return data;
 }
 
 export const api = {
+  // System & Auth
+  systemStatus: () => request("/system/status"),
   signup: (body) => request("/auth/signup", { method: "POST", body }),
   login: (body) => request("/auth/login", { method: "POST", body }),
-  socialLogin: (payload) =>
-    request("/auth/social", {
-      method: "POST",
-      body: typeof payload === "string" ? { provider: payload } : payload,
-    }),
-  sendOtp: (body) => request("/auth/send-otp", { method: "POST", body }),
-  verifyOtp: (body) => request("/auth/verify-otp", { method: "POST", body }),
+  firebaseSession: (idToken, body = {}) =>
+    request("/auth/firebase/session", { method: "POST", body: { idToken, ...body } }),
+  googleTokenLogin: (credential, role = "student") =>
+    request("/auth/google/token", { method: "POST", body: { credential, role } }),
+  googleOAuthUrl: (role = "student") => `${BASE}/auth/google?role=${encodeURIComponent(role)}`,
   me: () => request("/auth/me"),
   onboarding: (body) => request("/auth/onboarding", { method: "POST", body }),
 
+  // Dashboard & Core Curriculum
   dashboard: () => request("/dashboard/summary"),
-
   topics: () => request("/topics"),
   topic: (id) => request(`/topics/${id}`),
   roadmap: () => request("/topics/roadmap/mine"),
   completeContent: (id) => request(`/topics/${id}/complete-content`, { method: "POST" }),
-
   nextPractice: (topicId, conceptId) =>
     request(`/practice/next?topicId=${topicId}&conceptId=${conceptId}`),
   submitPractice: (body) => request("/practice/submit", { method: "POST", body }),
-
   myGaps: () => request("/gaps/mine"),
   classGaps: () => request("/gaps/class"),
+  badges: () => request("/badges/my-badges"),
 
+  // AI Tutor & Chat Sessions
+  tutorSessions: () => request("/tutor/sessions"),
+  createTutorSession: (body) => request("/tutor/sessions", { method: "POST", body }),
   askTutor: (body) => request("/tutor/ask", { method: "POST", body }),
-  tutorHistory: (topicId) => request(`/tutor/history?topicId=${topicId}`),
-  executeCode: (code) => request("/execute", { method: "POST", body: { code } }),
+  tutorHistory: (topicId, sessionId) =>
+    request(sessionId ? `/tutor/history?sessionId=${sessionId}` : `/tutor/history?topicId=${topicId}`),
+  executeCode: (code, language = "python", testCases) =>
+    request("/execute", { method: "POST", body: { code, language, test_cases: testCases } }),
+
+  // Smart Learning Tracker
+  tracker: () => request("/tracker"),
+  createSubject: (body) => request("/tracker/subjects", { method: "POST", body }),
+  deleteSubject: (id) => request(`/tracker/subjects/${id}`, { method: "DELETE" }),
+  createChapter: (body) => request("/tracker/chapters", { method: "POST", body }),
+  createStudyTopic: (body) => request("/tracker/topics", { method: "POST", body }),
+  updateStudyTopic: (id, body) => request(`/tracker/topics/${id}`, { method: "PATCH", body }),
+  deleteStudyTopic: (id) => request(`/tracker/topics/${id}`, { method: "DELETE" }),
+  logStudySession: (body) => request("/tracker/sessions", { method: "POST", body }),
+
+  // AI Knowledge Retention Predictor
+  predictRetention: () => request("/retention/predict"),
+  updateRetentionThresholds: (body) => request("/retention/thresholds", { method: "PUT", body }),
+  retentionCurve: (topicId, days = 14) => request(`/retention/curve/${topicId}?days=${days}`),
+
+  // Delayed Recall, A/B Testing & Learning Effectiveness
+  recalls: () => request("/recall"),
+  scheduleRecall: (topicId, intervals) => request(`/recall/schedule/${topicId}`, { method: "POST", body: { intervals } }),
+  startRecall: (id) => request(`/recall/${id}/start`, { method: "POST" }),
+  submitRecall: (id, body) => request(`/recall/${id}/submit`, { method: "POST", body }),
+  abTesting: () => request("/recall/ab-testing"),
+
+  // Personalized Revision Planner
+  planner: () => request("/planner"),
+  generatePlan: (body = {}) => request("/planner/generate", { method: "POST", body }),
+  createRevisionTask: (body) => request("/planner/tasks", { method: "POST", body }),
+  completeRevisionTask: (id, confidenceLevel = 4, recallScorePct = null) =>
+    request(`/planner/tasks/${id}/complete`, { method: "POST", body: { confidenceLevel, recallScorePct } }),
+  rescheduleRevisionTask: (id, scheduledDate) =>
+    request(`/planner/tasks/${id}/reschedule`, { method: "POST", body: { scheduledDate } }),
+  smartReschedule: () => request("/planner/smart-reschedule", { method: "POST" }),
+
+  // Gemini AI Quiz Generator
+  quizzes: () => request("/quizzes"),
+  generateQuiz: (body) => request("/quizzes/generate", { method: "POST", body }),
+  submitQuiz: (id, body) => request(`/quizzes/${id}/submit`, { method: "POST", body }),
+  humanReviewQuiz: (body) => request("/quizzes/human-review", { method: "POST", body }),
+  deleteQuizAttempt: (attemptId) => request(`/quizzes/attempts/${attemptId}`, { method: "DELETE" }),
+
+  // Learning Gap Detection
+  studyGaps: () => request("/gaps/study"),
+  analyzeStudyGaps: () => request("/gaps/study/analyze", { method: "POST" }),
+
+  // Sandbox & Projects
+  sandboxStatus: () => request("/execute/status"),
+  projects: () => request("/projects"),
+  toggleProjectMilestone: (projectId, milestoneId) =>
+    request(`/projects/${projectId}/milestone`, { method: "POST", body: { milestoneId } }),
+  submitProject: (projectId, githubUrl) =>
+    request(`/projects/${projectId}/submit`, { method: "POST", body: { githubUrl } }),
+
+  // Privacy, Consent & Ethical AI Transparency
+  privacyStatus: (probe = false) => request(probe ? "/privacy/status?probe=1" : "/privacy/status"),
+  updateConsent: (body) => request("/privacy/consent", { method: "PUT", body }),
+  cleanupExpiredData: () => request("/privacy/cleanup", { method: "POST" }),
+  adminCleanup: () => request("/privacy/admin/cleanup", { method: "POST" }),
+  adminReviews: () => request("/privacy/admin/reviews"),
+  adminResolveReview: (id, body) => request(`/privacy/admin/reviews/${id}`, { method: "PATCH", body }),
+  submitHumanReview: (body) => request("/privacy/review", { method: "POST", body }),
+  exportMyData: async () => {
+    const token = getToken();
+    const res = await fetch(`${BASE}/privacy/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("Data export failed");
+    return res.text();
+  },
+  deleteMyAccount: () => request("/privacy/account", { method: "DELETE", body: { confirm: "DELETE" } }),
+
+  // PDF & Multi-Format Document Learning & RAG
+  pdfs: () => request("/pdf"),
+  uploadPdf: (file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return requestForm("/pdf/upload", fd);
+  },
+  processStudyText: (title, text) => request("/pdf/from-text", { method: "POST", body: { title, text } }),
+  pdfDetail: (id) => request(`/pdf/${id}`),
+  analyzePdfConcepts: (id) => request(`/pdf/${id}/analyze`, { method: "POST" }),
+  askPdf: (id, question) => request(`/pdf/${id}/ask`, { method: "POST", body: { question } }),
+  reviewFlashcard: (id, rating) => request(`/pdf/flashcards/${id}/review`, { method: "POST", body: { rating } }),
+  deletePdf: (id) => request(`/pdf/${id}`, { method: "DELETE" }),
+
+  // Analytics & Knowledge Graph
+  analytics: (subject = "all") => request(`/analytics/overview?subject=${encodeURIComponent(subject)}`),
+  exportAnalytics: async (format = "csv") => {
+    const token = getToken();
+    const res = await fetch(`${BASE}/analytics/export?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("Export failed");
+    return format === "csv" ? res.text() : res.json();
+  },
+
+  // Notifications & FCM Preferences
+  notifications: () => request("/notifications"),
+  notificationPreferences: () => request("/notifications/preferences"),
+  updateNotificationPreferences: (body) => request("/notifications/preferences", { method: "PUT", body }),
+  registerFcmToken: (token) => request("/notifications/fcm-token", { method: "POST", body: { token } }),
+  checkDueReminders: () => request("/notifications/check-reminders", { method: "POST" }),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: "POST" }),
+  markAllNotificationsRead: () => request("/notifications/read-all", { method: "POST" }),
 };
 
 export { getToken };

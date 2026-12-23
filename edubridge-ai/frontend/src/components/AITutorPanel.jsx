@@ -73,6 +73,9 @@ export default function AITutorPanel({ topicId, conceptId, conceptTitle }) {
           message: res.text,
           sources: res.sources,
           grounded: res.grounded,
+          aiProvider: res.aiProvider,
+          isLiveGemini: Boolean(res.isLiveGemini),
+          fallbackReason: res.fallbackReason || null,
           created_at: new Date().toISOString(),
         },
       ]);
@@ -261,6 +264,12 @@ function MessageBubble({ m, isLight }) {
         ) : (
           <div className="space-y-2 select-text">
             <FormattedMarkdown content={m.message} isLight={isLight} />
+
+            {m.aiProvider && (
+              <div className="text-[9px] font-mono text-slate-400">
+                {m.isLiveGemini ? `✦ Gemini (${m.aiProvider})` : `Local Grounded Fallback (${m.fallbackReason || "local"})`}
+              </div>
+            )}
 
             {m.sources && m.sources.length > 0 && (
               <div className="pt-2 mt-2 border-t border-slate-200/40 dark:border-slate-800/60 text-[10px]">

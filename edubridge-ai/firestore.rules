@@ -1,0 +1,293 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin claims must originate from cryptographically signed Firebase Admin custom claims,
+    // never from document fields written by a browser client.
+    function isTrustedAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'ADMIN'
+      );
+    }
+
+    function validOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function validOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function validProfileFields(data) {
+      return (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 120))
+        && (!('preferred_language' in data) || data.preferred_language in ['en', 'te', 'hi', 'ta'])
+        && (!('skill_level' in data) || data.skill_level in ['beginner', 'intermediate', 'advanced'])
+        && validOptionalString(data, 'career_goal', 120)
+        && validOptionalIntRange(data, 'daily_time_minutes', 10, 480)
+        && validOptionalIntRange(data, 'weekly_goal_minutes', 30, 3360)
+        && validOptionalString(data, 'preferred_study_time', 10)
+        && (!('avatar_url' in data) || data.avatar_url == null || (data.avatar_url is string && data.avatar_url.size() <= 512));
+    }
+
+    // Root deny-by-default rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. User profiles (`users/{userId}`): keyed by Firebase UID (`uid` field, NOT `user_id`)
+    // Prevents role escalation, UID spoofing, email/email_verified tampering, and XP forgery.
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isTrustedAdmin();
+      allow list: if isTrustedAdmin();
+
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasAll(['uid', 'email', 'role'])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'preferred_language', 'skill_level',
+          'career_goal', 'daily_time_minutes', 'weekly_goal_minutes',
+          'preferred_study_time', 'avatar_url', 'xp', 'streak',
+          'email_verified', 'created_at', 'updated_at'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email is string
+        && request.resource.data.role == 'student'
+        && (!('xp' in request.resource.data) || request.resource.data.xp == 0)
+        && (!('streak' in request.resource.data) || request.resource.data.streak == 0)
+        && (!('email_verified' in request.resource.data) || request.resource.data.email_verified == request.auth.token.email_verified)
+        && validProfileFields(request.resource.data);
+
+      allow update: if isTrustedAdmin() || (
+        isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+        && (!('email_verified' in request.resource.data) || request.resource.data.email_verified == resource.data.email_verified)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'preferred_language',
+          'skill_level',
+          'career_goal',
+          'daily_time_minutes',
+          'preferred_study_time',
+          'weekly_goal_minutes',
+          'avatar_url',
+          'updated_at'
+        ])
+        && validProfileFields(request.resource.data)
+      );
+
+      allow delete: if isTrustedAdmin();
+    }
+
+    // 2. Courses (`courses/{courseId}`):
+    // - Shared catalog topics (`user_id == null`, `kind == 'catalog_topic'`) are read-only for signed-in users.
+    // - Personal subjects (`kind == 'subject'`, `user_id == request.auth.uid`) are private to their owner.
+    match /courses/{courseId} {
+      allow read: if isTrustedAdmin() || (
+        isSignedIn() && (
+          resource.data.user_id == null ||
+          resource.data.user_id == request.auth.uid
+        )
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.kind == 'subject'
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 120
+        && validOptionalString(request.resource.data, 'color', 32);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.kind == 'subject'
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.kind == resource.data.kind
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 120
+      );
+
+      allow delete: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.kind == 'subject'
+      );
+    }
+
+    // 3. Learning progress (`learning_progress/{docId}`): keyed by `user_id`
+    match /learning_progress/{docId} {
+      allow read: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.kind in ['study_topic', 'study_session', 'mastery', 'roadmap_node']
+        && validOptionalIntRange(request.resource.data, 'confidence_level', 1, 5)
+        && validOptionalIntRange(request.resource.data, 'duration_minutes', 0, 600)
+        && validOptionalIntRange(request.resource.data, 'study_minutes', 0, 10000);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.kind == resource.data.kind
+        && validOptionalIntRange(request.resource.data, 'confidence_level', 1, 5)
+        && validOptionalIntRange(request.resource.data, 'duration_minutes', 0, 600)
+        && validOptionalIntRange(request.resource.data, 'study_minutes', 0, 10000)
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 4. Retention records (`retention_records/{docId}`): predictions & delayed recalls owned by `user_id`
+    match /retention_records/{docId} {
+      allow read: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.kind in ['prediction', 'delayed_recall']
+        && (!('blended_retention_pct' in request.resource.data)
+            || (request.resource.data.blended_retention_pct is number
+                && request.resource.data.blended_retention_pct >= 0
+                && request.resource.data.blended_retention_pct <= 100))
+        && (!('recall_score_pct' in request.resource.data)
+            || request.resource.data.recall_score_pct == null
+            || (request.resource.data.recall_score_pct is number
+                && request.resource.data.recall_score_pct >= 0
+                && request.resource.data.recall_score_pct <= 100));
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.kind == resource.data.kind
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 5. Revision schedules (`revision_schedules/{docId}`): owned by `user_id`
+    match /revision_schedules/{docId} {
+      allow read: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 160
+        && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'completed', 'skipped', 'overdue'])
+        && validOptionalIntRange(request.resource.data, 'estimated_minutes', 5, 240);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'completed', 'skipped', 'overdue'])
+        && validOptionalIntRange(request.resource.data, 'estimated_minutes', 5, 240)
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 6. Quizzes (`quizzes/{quizId}`): private to generating student unless published by trusted backend
+    match /quizzes/{quizId} {
+      allow read: if isTrustedAdmin() || (
+        isSignedIn() && (
+          resource.data.user_id == request.auth.uid ||
+          resource.data.is_public == true
+        )
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.topic is string
+        && (!('difficulty' in request.resource.data) || request.resource.data.difficulty in ['easy', 'medium', 'hard'])
+        && validOptionalIntRange(request.resource.data, 'question_count', 1, 30)
+        && (!('is_public' in request.resource.data) || request.resource.data.is_public == false);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && (!('is_public' in request.resource.data) || request.resource.data.is_public == resource.data.is_public)
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 7. Quiz attempts (`quiz_attempts/{attemptId}`): owned by `user_id`
+    match /quiz_attempts/{attemptId} {
+      allow read: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.keys().hasAll(['user_id', 'quiz_id', 'score_pct'])
+        && request.resource.data.quiz_id is string
+        && request.resource.data.score_pct is number
+        && request.resource.data.score_pct >= 0
+        && request.resource.data.score_pct <= 100
+        && validOptionalIntRange(request.resource.data, 'correct_count', 0, 100)
+        && validOptionalIntRange(request.resource.data, 'total_count', 1, 100);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.quiz_id == resource.data.quiz_id
+        && request.resource.data.score_pct is number
+        && request.resource.data.score_pct >= 0
+        && request.resource.data.score_pct <= 100
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 8. Learning gaps (`learning_gaps/{gapId}`): owned by `user_id`
+    match /learning_gaps/{gapId} {
+      allow read: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && (!('severity' in request.resource.data) || request.resource.data.severity in ['low', 'medium', 'high', 'critical'])
+        && (!('status' in request.resource.data) || request.resource.data.status in ['active', 'resolved', 'monitoring']);
+
+      allow update: if isTrustedAdmin() || (
+        isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && (!('severity' in request.resource.data) || request.resource.data.severity in ['low', 'medium', 'high', 'critical'])
+        && (!('status' in request.resource.data) || request.resource.data.status in ['active', 'resolved', 'monitoring'])
+      );
+
+      allow delete: if isTrustedAdmin() || (isSignedIn() && resource.data.user_id == request.auth.uid);
+    }
+
+    // 9. Notification & FCM device preferences (`notification_preferences/{userId}`)
+    match /notification_preferences/{userId} {
+      allow read: if isOwner(userId) || isTrustedAdmin();
+
+      allow create, update: if isOwner(userId)
+        && request.resource.data.user_id == request.auth.uid
+        && (!('daily_reminders' in request.resource.data) || request.resource.data.daily_reminders is bool)
+        && (!('upcoming_revisions' in request.resource.data) || request.resource.data.upcoming_revisions is bool)
+        && (!('quiz_reminders' in request.resource.data) || request.resource.data.quiz_reminders is bool)
+        && (!('progress_alerts' in request.resource.data) || request.resource.data.progress_alerts is bool)
+        && validOptionalIntRange(request.resource.data, 'preferred_hour', 0, 23)
+        && (!('fcm_tokens' in request.resource.data)
+            || (request.resource.data.fcm_tokens is list && request.resource.data.fcm_tokens.size() <= 5));
+
+      allow delete: if isOwner(userId) || isTrustedAdmin();
+    }
+  }
+}

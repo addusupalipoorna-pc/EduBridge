@@ -1,0 +1,30 @@
+{
+  "displayName": "EduBridge AI Cloud Monitoring Alerting Policies",
+  "policies": [
+    {
+      "name": "EduBridge High HTTP 5xx Error Rate",
+      "metric": "custom.googleapis.com/edubridge/api_error_count",
+      "condition": "sum > 5 errors over 5 minutes",
+      "severity": "CRITICAL"
+    },
+    {
+      "name": "EduBridge AI Provider Failures (Vertex AI / Gemini)",
+      "metric": "custom.googleapis.com/edubridge/gemini_error_count",
+      "condition": "rate > 10% over 5 minutes",
+      "severity": "WARNING"
+    },
+    {
+      "name": "EduBridge Retention Prediction Latency",
+      "metric": "custom.googleapis.com/edubridge/retention_prediction_latency_ms",
+      "condition": "p95 > 5000ms for 5 minutes",
+      "severity": "WARNING"
+    },
+    {
+      "name": "EduBridge Backend Health Probe Down",
+      "metric": "monitoring.googleapis.com/uptime_check/check_passed",
+      "target": "/api/health",
+      "condition": "failed from >= 2 regions for 2 minutes",
+      "severity": "CRITICAL"
+    }
+  ]
+}

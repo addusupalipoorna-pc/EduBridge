@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { api } from "../api/client";
 import BadgesShowcase from "./BadgesShowcase.jsx";
@@ -9,7 +9,7 @@ export default function ProfileModal({ isOpen, onClose }) {
   const { theme } = useTheme();
   const isLight = theme === "light";
 
-  const [activeTab, setActiveTab] = useState("badges"); // "badges" | "settings"
+  const [activeTab, setActiveTab] = useState("badges");
   const [name, setName] = useState(user?.name || "Student");
   const [skillLevel, setSkillLevel] = useState(user?.skill_level || "beginner");
   const [careerGoal, setCareerGoal] = useState(user?.career_goal || "Python Developer");
@@ -17,37 +17,61 @@ export default function ProfileModal({ isOpen, onClose }) {
   const [dailyMinutes, setDailyMinutes] = useState(user?.daily_time_minutes || 30);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (user && isOpen) {
+      setName(user.name || "Student");
+      setSkillLevel(user.skill_level || "beginner");
+      setCareerGoal(user.career_goal || "Python Developer");
+      setLanguage(user.preferred_language || "en");
+      setDailyMinutes(user.daily_time_minutes || 30);
+      setErrorMsg("");
+      setSuccess(false);
+    }
+  }, [user?.id, user?.name, user?.skill_level, user?.preferred_language, user?.daily_time_minutes, isOpen]);
 
   if (!isOpen) return null;
 
   async function handleSave(e) {
     e.preventDefault();
-    setSaving(true);
+    setErrorMsg("");
     setSuccess(false);
 
+    const cleanName = name.trim();
+    const mins = Number(dailyMinutes);
+    if (cleanName.length < 2) {
+      setErrorMsg("Display name must be at least 2 characters.");
+      return;
+    }
+    if (!Number.isFinite(mins) || mins < 10 || mins > 480) {
+      setErrorMsg("Daily study time must be between 10 and 480 minutes.");
+      return;
+    }
+
+    setSaving(true);
     try {
       await api.onboarding({
+        name: cleanName,
         skill_level: skillLevel,
-        career_goal: careerGoal,
+        career_goal: careerGoal.trim(),
         preferred_language: language,
-        daily_time_minutes: Number(dailyMinutes),
+        daily_time_minutes: mins,
       });
 
-      updateUser({
-        name,
-        skill_level: skillLevel,
-        career_goal: careerGoal,
-        preferred_language: language,
-        daily_time_minutes: Number(dailyMinutes),
-      });
+      // Refresh profile directly from backend database
+      const meRes = await api.me();
+      if (meRes?.user) {
+        updateUser(meRes.user);
+      }
 
       setSuccess(true);
       setTimeout(() => {
         setSuccess(false);
         onClose();
-      }, 1200);
+      }, 900);
     } catch (err) {
-      console.error("Save profile error:", err);
+      setErrorMsg(err.message || "Failed to save profile settings.");
     } finally {
       setSaving(false);
     }
@@ -67,7 +91,6 @@ export default function ProfileModal({ isOpen, onClose }) {
           isLight ? "bg-white border-slate-200 text-slate-900 shadow-[0_20px_60px_rgba(0,0,0,0.15)]" : "bg-[#0c101d] border-slate-800 text-white"
         }`}
       >
-        {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-200/60 dark:border-slate-800 mb-4">
           <div className="flex items-center gap-3">
             {user?.avatar_url ? (
@@ -91,13 +114,15 @@ export default function ProfileModal({ isOpen, onClose }) {
                 </span>
               </div>
               <p className={`text-xs ${isLight ? "text-slate-500" : "text-slate-400"}`}>
-                {user?.email || "addusupalipoorna@gmail.com"}
+                {user?.email || ""}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close profile modal"
             className={`p-2 rounded-xl transition-colors cursor-pointer ${
               isLight ? "text-slate-400 hover:text-slate-700 hover:bg-slate-100" : "text-slate-400 hover:text-white hover:bg-slate-800"
             }`}
@@ -106,13 +131,13 @@ export default function ProfileModal({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* Modal Navigation Tabs */}
         <div
           className={`flex items-center p-1 rounded-2xl border mb-4 ${
             isLight ? "bg-slate-100 border-slate-200" : "bg-[#121829] border-slate-800"
           }`}
         >
           <button
+            type="button"
             onClick={() => setActiveTab("badges")}
             className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === "badges"
@@ -125,6 +150,7 @@ export default function ProfileModal({ isOpen, onClose }) {
             🏆 Earned Badges & Rewards
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("settings")}
             className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === "settings"
@@ -138,13 +164,10 @@ export default function ProfileModal({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* ─── TAB 1: BADGES SHOWCASE ─── */}
         {activeTab === "badges" && <BadgesShowcase />}
 
-        {/* ─── TAB 2: PROFILE SETTINGS ─── */}
         {activeTab === "settings" && (
-          <form onSubmit={handleSave} className="space-y-4 animate-fadeIn">
-            {/* Quick Stats Grid */}
+          <form onSubmit={handleSave} noValidate className="space-y-4 animate-fadeIn">
             <div
               className={`grid grid-cols-3 gap-2.5 p-3 rounded-2xl border ${
                 isLight ? "bg-slate-50 border-slate-200" : "bg-[#121829] border-slate-800"
@@ -164,18 +187,37 @@ export default function ProfileModal({ isOpen, onClose }) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Display Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className={`w-full border rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-violet-500 ${
-                  isLight ? "bg-slate-50 border-slate-200 text-slate-900" : "bg-[#121829] border-slate-800 text-white"
-                }`}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="profile-display-name" className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Display Name
+                </label>
+                <input
+                  id="profile-display-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className={`w-full border rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-violet-500 ${
+                    isLight ? "bg-slate-50 border-slate-200 text-slate-900" : "bg-[#121829] border-slate-800 text-white"
+                  }`}
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-daily-minutes" className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Daily Study Limit (min)
+                </label>
+                <input
+                  id="profile-daily-minutes"
+                  type="number"
+                  min={10}
+                  max={480}
+                  value={dailyMinutes}
+                  onChange={(e) => setDailyMinutes(e.target.value)}
+                  className={`w-full border rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-violet-500 ${
+                    isLight ? "bg-slate-50 border-slate-200 text-slate-900" : "bg-[#121829] border-slate-800 text-white"
+                  }`}
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -230,14 +272,18 @@ export default function ProfileModal({ isOpen, onClose }) {
               />
             </div>
 
-            {/* Success notification */}
-            {success && (
-              <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold text-center animate-fadeIn">
-                ✓ Profile settings saved successfully!
+            {errorMsg && (
+              <div role="alert" className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-semibold text-center">
+                {errorMsg}
               </div>
             )}
 
-            {/* Submit Buttons */}
+            {success && (
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold text-center animate-fadeIn">
+                ✓ Profile settings saved and synced with server!
+              </div>
+            )}
+
             <div className="flex gap-2.5 pt-2">
               <button
                 type="button"

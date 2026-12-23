@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect } from "react";
+import { Mic, MicOff, Volume2, VolumeX, Plus, MessageSquare } from "lucide-react";
 import Sidebar from "../components/Sidebar.jsx";
 import TopBar from "../components/TopBar.jsx";
 import ProfileModal from "../components/ProfileModal.jsx";
 import { useTheme } from "../auth/ThemeContext.jsx";
+import { useToast } from "../components/ToastContext.jsx";
 import { api } from "../api/client";
 
 const TOPICS = [
@@ -31,14 +33,20 @@ const PROMPT_SUGGESTIONS = [
 
 export default function AiTutorPage() {
   const { theme } = useTheme();
+  const { toast } = useToast();
   const isLight = theme === "light";
 
   const [selectedTopic, setSelectedTopic] = useState("python-functions");
   const [language, setLanguage] = useState("en");
+  const [sessions, setSessions] = useState([]);
+  const [activeSessionId, setActiveSessionId] = useState(null);
+  const [aiConfig, setAiConfig] = useState({ geminiConfigured: false });
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [listening, setListening] = useState(false);
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "### ✦ Welcome to the EduBridge AI Tutor!\nI am your intelligent, grounded pair-programming tutor and computer science mentor.\n\nAsk me anything about **Python, C, C++, Java, JavaScript, DSA, SQL, OS, or Machine Learning** — I can explain concepts simply, generate real-life analogies, write production code, or quiz your understanding!",
+      text: "### ✦ Welcome to the EduBridge AI Tutor!\nI am your intelligent, context-aware AI tutor and study coach.\n\nAsk me anything about **Python, C, C++, Java, JavaScript, DSA, SQL, OS, or Machine Learning** — I provide simple explanations, step-by-step solutions, chapter summaries, important exam questions, and personalized study recommendations!",
       grounded: true,
       sources: [
         { title: "EduBridge AI Verified Engineering Curriculum", url: "https://edubridge.ai" },
@@ -52,8 +60,93 @@ export default function AiTutorPage() {
   const chatBottomRef = useRef(null);
 
   useEffect(() => {
+    api
+      .tutorSessions()
+      .then((res) => {
+        setSessions(res.sessions || []);
+        if (res.aiConfig) setAiConfig(res.aiConfig);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  async function startNewSession() {
+    try {
+      const res = await api.createTutorSession({
+        title: "New Study Chat",
+        topicId: selectedTopic,
+        language,
+      });
+      if (res.session) {
+        setSessions((prev) => [res.session, ...prev]);
+        setActiveSessionId(res.session.id);
+        setMessages([
+          {
+            role: "assistant",
+            text: `### ✦ New Study Session Started\nReady to explore **${TOPICS.find((t) => t.id === selectedTopic)?.label || selectedTopic}**. Ask a question or pick a quick action below!`,
+            grounded: true,
+            sources: [],
+          },
+        ]);
+      }
+    } catch (err) {
+      toast({ title: "Session error", description: err.message, type: "error" });
+    }
+  }
+
+  async function loadSession(sess) {
+    setActiveSessionId(sess.id);
+    if (sess.topic_id) setSelectedTopic(sess.topic_id);
+    try {
+      const res = await api.tutorHistory(sess.topic_id, sess.id);
+      if (res.messages?.length) {
+        setMessages(
+          res.messages.map((m) => ({
+            role: m.role,
+            text: m.message,
+            grounded: Boolean(m.grounded),
+            sources: m.sources || [],
+          }))
+        );
+      } else {
+        setMessages([]);
+      }
+    } catch {}
+  }
+
+  function speakText(text) {
+    if (!voiceEnabled || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const clean = text.replace(/[#*`]/g, "").slice(0, 600);
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
+
+  function toggleVoiceInput() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      toast({
+        title: "Voice Input Unavailable",
+        description: "Your browser does not support Web SpeechRecognition. Please type your question.",
+        type: "info",
+      });
+      return;
+    }
+    const rec = new SpeechRecognition();
+    rec.lang = language === "hi" ? "hi-IN" : language === "te" ? "te-IN" : language === "ta" ? "ta-IN" : "en-US";
+    rec.onstart = () => setListening(true);
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.onresult = (e) => {
+      const transcript = e.results?.[0]?.[0]?.transcript || "";
+      if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+    };
+    rec.start();
+  }
 
   async function sendMessage(questionText, action = "default", lang = language) {
     if (!questionText?.trim() || loading) return;
@@ -64,8 +157,23 @@ export default function AiTutorPage() {
     setLoading(true);
 
     try {
+      let sid = activeSessionId;
+      if (!sid) {
+        const sRes = await api.createTutorSession({
+          title: questionText.slice(0, 50),
+          topicId: selectedTopic,
+          language: lang,
+        }).catch(() => null);
+        if (sRes?.session) {
+          sid = sRes.session.id;
+          setActiveSessionId(sid);
+          setSessions((prev) => [sRes.session, ...prev]);
+        }
+      }
+
       const res = await api.askTutor({
         topicId: selectedTopic,
+        sessionId: sid,
         question: questionText,
         action,
         language: lang,
@@ -77,20 +185,17 @@ export default function AiTutorPage() {
           role: "assistant",
           text: res.text,
           grounded: res.grounded,
+          aiProvider: res.aiProvider,
+          isLiveGemini: Boolean(res.isLiveGemini),
+          fallbackReason: res.fallbackReason || null,
           sources: res.sources || [],
         },
       ]);
+      // Refresh status in case Gemini hit quota during this request
+      api.tutorSessions().then((s) => s.aiConfig && setAiConfig(s.aiConfig)).catch(() => {});
+      speakText(res.text);
     } catch (err) {
-      console.warn("AI Tutor error:", err);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          text: `### ✦ EduBridge AI Tutor\n\nHere is guidance on your question:\n\n**${questionText}**\n\nAlways ensure proper syntax, parameter types, and clear return values. Would you like a code example or an analogy?`,
-          grounded: true,
-          sources: [],
-        },
-      ]);
+      toast({ title: "AI Tutor Error", description: err.message, type: "error" });
     } finally {
       setLoading(false);
     }
@@ -179,15 +284,85 @@ export default function AiTutorPage() {
               </div>
 
               <button
-                onClick={() => setMessages([])}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                  isLight ? "border-slate-200 text-slate-500 hover:bg-slate-100" : "border-slate-800 text-slate-400 hover:bg-slate-800"
+                onClick={startNewSession}
+                className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Chat
+              </button>
+
+              <button
+                onClick={() => {
+                  setVoiceEnabled((v) => !v);
+                  if (voiceEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
+                }}
+                title="Toggle AI Voice Readout"
+                className={`p-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                  voiceEnabled
+                    ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-400"
+                    : isLight
+                    ? "border-slate-200 text-slate-500 hover:bg-slate-100"
+                    : "border-slate-800 text-slate-400 hover:bg-slate-800"
                 }`}
               >
-                Clear Chat
+                {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
               </button>
+
+              <span
+                title={aiConfig.statusLabel || ""}
+                className={`text-[10px] font-mono px-2.5 py-1 rounded-full border ${
+                  aiConfig.status === "connected"
+                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                    : aiConfig.status === "quota_exceeded" || aiConfig.status === "unavailable"
+                    ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                    : "bg-cyan-500/10 text-cyan-400 border-cyan-500/30"
+                }`}
+              >
+                {aiConfig.status === "connected"
+                  ? `Gemini (${aiConfig.geminiModel})`
+                  : aiConfig.status === "quota_exceeded"
+                  ? "Quota Fallback (Local)"
+                  : aiConfig.status === "unavailable"
+                  ? "Offline Fallback (Local)"
+                  : "Local Grounded Engine"}
+              </span>
             </div>
           </div>
+
+          <div className="flex-1 flex gap-4 min-h-0">
+            {/* Persistent Conversation History Sidebar */}
+            <div
+              className={`hidden lg:flex w-60 rounded-3xl border flex-col overflow-hidden shrink-0 ${
+                isLight ? "bg-white border-slate-200" : "bg-[#0c101d] border-slate-800"
+              }`}
+            >
+              <div className={`px-4 py-3 border-b flex items-center justify-between ${isLight ? "border-slate-200" : "border-slate-800"}`}>
+                <span className="text-xs font-bold flex items-center gap-1.5">
+                  <MessageSquare className="h-3.5 w-3.5 text-violet-400" /> History
+                </span>
+                <span className="text-[10px] text-slate-400">{sessions.length}</span>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {sessions.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 p-3 text-center">No saved chats yet. Ask a question to begin.</p>
+                ) : (
+                  sessions.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => loadSession(s)}
+                      className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition-colors ${
+                        activeSessionId === s.id
+                          ? "bg-violet-600/15 text-violet-400 border border-violet-500/30 font-semibold"
+                          : isLight
+                          ? "text-slate-600 hover:bg-slate-100"
+                          : "text-slate-400 hover:bg-slate-800/50"
+                      }`}
+                    >
+                      {s.title}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
 
           {/* Main Chat Conversation Container */}
           <div
@@ -285,6 +460,17 @@ export default function AiTutorPage() {
               >
                 🤝 Why Am I Struggling?
               </button>
+              <button
+                onClick={() => sendMessage("Give me a concise chapter summary and 3 important exam/interview questions", "summary")}
+                disabled={loading}
+                className={`text-[11px] px-3 py-1 rounded-xl border font-bold shrink-0 transition-all cursor-pointer disabled:opacity-40 hover:scale-105 active:scale-95 ${
+                  isLight
+                    ? "bg-white border-slate-200 text-slate-700 hover:text-violet-600"
+                    : "bg-[#121829] border-slate-800 text-slate-300 hover:border-violet-500/50 hover:text-violet-300"
+                }`}
+              >
+                📝 Summary & Key Questions
+              </button>
             </div>
 
             {/* Input Form */}
@@ -294,11 +480,25 @@ export default function AiTutorPage() {
                 isLight ? "bg-white border-slate-200" : "bg-[#0c101d] border-slate-800"
               }`}
             >
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                title="Voice Input (Speech to Text)"
+                className={`p-2.5 rounded-2xl border transition-all shrink-0 ${
+                  listening
+                    ? "bg-rose-500/20 border-rose-500 text-rose-400 animate-pulse"
+                    : isLight
+                    ? "bg-slate-50 border-slate-200 text-slate-600 hover:text-violet-600"
+                    : "bg-[#121829] border-slate-800 text-slate-300 hover:text-violet-400"
+                }`}
+              >
+                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask any programming or theory question (Python, C, C++, Java, JS, DSA, SQL, OS, ML)..."
+                placeholder="Ask any programming or theory question (or click Mic to speak)..."
                 className={`flex-1 border rounded-2xl px-4 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-1 focus:ring-violet-500 transition-all ${
                   isLight
                     ? "bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400"
@@ -316,6 +516,7 @@ export default function AiTutorPage() {
                 </svg>
               </button>
             </form>
+          </div>
           </div>
         </main>
       </div>
@@ -344,6 +545,28 @@ function TutorMessageBubble({ m, isLight }) {
         ) : (
           <div className="space-y-3 select-text">
             <TutorMarkdown content={m.text} isLight={isLight} />
+
+            {m.aiProvider && (
+              <div className="flex items-center gap-2 pt-1 text-[10px] font-mono">
+                <span
+                  className={`px-2 py-0.5 rounded-full border ${
+                    m.isLiveGemini
+                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                      : "bg-slate-500/10 text-slate-400 border-slate-700/40"
+                  }`}
+                >
+                  {m.isLiveGemini
+                    ? `Live Gemini (${m.aiProvider})`
+                    : `Local Grounded Fallback${
+                        m.fallbackReason === "quota_exceeded"
+                          ? " · Quota Reached"
+                          : m.fallbackReason === "not_configured"
+                          ? " · No Key"
+                          : ""
+                      }`}
+                </span>
+              </div>
+            )}
 
             {m.sources && m.sources.length > 0 && (
               <div className="pt-2.5 mt-2.5 border-t border-slate-200/50 dark:border-slate-800/80 text-[11px]">

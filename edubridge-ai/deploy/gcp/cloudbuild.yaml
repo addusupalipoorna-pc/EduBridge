@@ -1,0 +1,80 @@
+substitutions:
+  _REGION: us-central1
+  _REPO: edubridge-ai
+  _TAG: latest
+  _SA_EMAIL: edubridge-runtime@${PROJECT_ID}.iam.gserviceaccount.com
+  _BUCKET: ${PROJECT_ID}-edubridge-artifacts
+
+steps:
+  # 1. Build multi-stage / non-root container images tagged by commit SHA
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/ml-service:${SHORT_SHA}", "./ml-service"]
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/backend:${SHORT_SHA}", "./backend"]
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/frontend:${SHORT_SHA}", "./frontend"]
+
+  # 2. Deploy Private Internal FastAPI ML/RAG Service (IAM-protected, scale-to-zero)
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - edubridge-ml-service
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/ml-service:${SHORT_SHA}
+      - --region=${_REGION}
+      - --service-account=${_SA_EMAIL}
+      - --no-allow-unauthenticated
+      - --ingress=internal-and-cloud-load-balancing
+      - --min-instances=0
+      - --max-instances=2
+      - --cpu=1
+      - --memory=1Gi
+      - --concurrency=8
+      - --timeout=120
+      - --port=8001
+      - --set-env-vars=GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION}
+      - --set-secrets=ML_INTERNAL_TOKEN=edubridge-ml-internal-token:latest
+
+  # 3. Deploy Public Flask Backend (routes to private ML service via OIDC + internal token + Secret Manager)
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        ML_URL=$$(gcloud run services describe edubridge-ml-service --region=${_REGION} --format='value(status.url)')
+        gcloud run deploy edubridge-flask-backend \
+          --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/backend:${SHORT_SHA} \
+          --region=${_REGION} \
+          --service-account=${_SA_EMAIL} \
+          --allow-unauthenticated \
+          --min-instances=0 \
+          --max-instances=3 \
+          --cpu=1 \
+          --memory=512Mi \
+          --concurrency=40 \
+          --timeout=120 \
+          --port=4000 \
+          --set-env-vars="CLOUD_MODE=true,FLASK_ENV=production,AI_PROVIDER=VERTEX_AI,USE_VERTEX_AI=true,VERTEX_AI_MODEL=gemini-2.5-flash,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION},VERTEX_AI_LOCATION=${_REGION},GCS_BUCKET_NAME=${_BUCKET},GOOGLE_SECRET_MANAGER_ENABLED=true,GOOGLE_CLOUD_LOGGING_ENABLED=true,GOOGLE_CLOUD_MONITORING_ENABLED=true,SANDBOX_MODE=disabled,ML_SERVICE_URL=$${ML_URL}" \
+          --set-secrets="JWT_SECRET=edubridge-jwt-secret:latest,ML_INTERNAL_TOKEN=edubridge-ml-internal-token:latest"
+
+  # 4. Deploy Nginx Frontend
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - edubridge-frontend
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/frontend:${SHORT_SHA}
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --min-instances=0
+      - --max-instances=2
+      - --cpu=1
+      - --memory=256Mi
+      - --port=8080
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/ml-service:${SHORT_SHA}"
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/backend:${SHORT_SHA}"
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/frontend:${SHORT_SHA}"

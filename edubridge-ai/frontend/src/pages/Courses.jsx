@@ -72,7 +72,7 @@ const COURSES = [
     level: "Beginner",
     topicsCount: 4,
     hours: "50h",
-    progress: 78,
+    progress: 0,
     activeTopicId: "python-functions",
     icon: "🐍",
     color: "#2DD4E8",

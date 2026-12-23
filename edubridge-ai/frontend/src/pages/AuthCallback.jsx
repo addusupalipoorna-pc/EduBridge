@@ -13,7 +13,7 @@ export default function AuthCallback() {
     const error = searchParams.get("error");
 
     if (error) {
-      navigate(`/login?error=${encodeURIComponent(error)}`);
+      navigate(`/login?error=${encodeURIComponent(error)}`, { replace: true });
       return;
     }
 
@@ -24,24 +24,26 @@ export default function AuthCallback() {
         .then((data) => {
           if (data?.user) {
             updateUser(data.user);
-            navigate(data.user.role === "teacher" ? "/teacher" : "/dashboard");
+            navigate(data.user.role === "teacher" ? "/teacher" : "/dashboard", { replace: true });
           } else {
-            navigate("/dashboard");
+            localStorage.removeItem("edubridge_token");
+            navigate("/login?error=Authentication%20failed", { replace: true });
           }
         })
         .catch(() => {
-          navigate("/dashboard");
+          localStorage.removeItem("edubridge_token");
+          navigate("/login?error=Failed%20to%20verify%20session", { replace: true });
         });
     } else {
-      navigate("/login");
+      navigate("/login", { replace: true });
     }
   }, [searchParams, navigate, updateUser]);
 
   return (
-    <div className="min-h-screen bg-bg flex items-center justify-center">
-      <div className="flex flex-col items-center gap-3 text-ink-muted">
-        <div className="h-9 w-9 rounded-full border-2 border-violet border-t-transparent animate-spin" />
-        <span className="font-display text-sm">Authenticating your real account with EduBridge AI…</span>
+    <div className="min-h-screen bg-[#080B14] flex items-center justify-center">
+      <div className="flex flex-col items-center gap-3 text-slate-400">
+        <div className="h-9 w-9 rounded-full border-2 border-violet-500 border-t-transparent animate-spin" />
+        <span className="font-display text-sm">Verifying your Google account with EduBridge AI…</span>
       </div>
     </div>
   );

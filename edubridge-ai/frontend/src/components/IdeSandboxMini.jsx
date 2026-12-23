@@ -1,23 +1,29 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "../auth/ThemeContext.jsx";
+import { api } from "../api/client";
 
 export default function IdeSandboxMini({ onRun }) {
   const navigate = useNavigate();
   const { theme } = useTheme();
   const isLight = theme === "light";
 
-  const [code, setCode] = useState(`def greet():\n    return "Hi"`);
+  const [code, setCode] = useState(`def greet():\n    return "Hi"\nprint(greet())`);
   const [output, setOutput] = useState(null);
   const [running, setRunning] = useState(false);
 
-  function handleRun() {
+  async function handleRun() {
     setRunning(true);
-    setTimeout(() => {
-      setOutput('>>> greet()\n"Hi"\n✓ Return signature verified!');
+    try {
+      const res = await api.executeCode(code, "python");
+      const out = res.stderr ? `Error:\n${res.stderr}` : res.stdout || "(No output)";
+      setOutput(out);
+      if (onRun) onRun(res);
+    } catch (err) {
+      setOutput(`Execution error: ${err.message}`);
+    } finally {
       setRunning(false);
-      if (onRun) onRun();
-    }, 600);
+    }
   }
 
   return (

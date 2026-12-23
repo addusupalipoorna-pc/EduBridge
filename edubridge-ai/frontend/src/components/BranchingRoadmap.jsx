@@ -1,6 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "../auth/ThemeContext.jsx";
+import { api } from "../api/client";
+
+const BASE_LAYOUT = [
+  { key: "Python Basics", id: "basics", topicId: "python-basics", x: 140, y: 70 },
+  { key: "Variables", id: "variables", topicId: "python-variables", x: 140, y: 155 },
+  { key: "Functions", id: "functions", topicId: "python-functions", x: 370, y: 200 },
+  { key: "Conditions", id: "conditions", topicId: "python-conditions", x: 600, y: 70 },
+  { key: "Loops", id: "loops", topicId: "python-lists-loops", x: 600, y: 150 },
+  { key: "OOP", id: "oop", topicId: "python-dicts-oop", x: 600, y: 220 },
+  { key: "APIs", id: "apis", topicId: "python-apis", x: 600, y: 285 },
+  { key: "Projects", id: "projects", topicId: "python-projects", x: 600, y: 350 },
+];
 
 export default function BranchingRoadmap({ onNodeSelect }) {
   const navigate = useNavigate();
@@ -8,87 +20,45 @@ export default function BranchingRoadmap({ onNodeSelect }) {
   const isLight = theme === "light";
 
   const [zoom, setZoom] = useState(1);
-  const [activeNode, setActiveNode] = useState("functions");
+  const [activeNode, setActiveNode] = useState("basics");
+  const [roadmapNodes, setRoadmapNodes] = useState([]);
+  const [currentProgress, setCurrentProgress] = useState(0);
 
-  const nodes = [
-    // Left Branch (Foundations)
-    {
-      id: "basics",
-      title: "Python Basics",
-      topicId: "python-basics",
-      status: "completed",
-      x: 140,
-      y: 70,
-      badge: "Completed",
-    },
-    {
-      id: "variables",
-      title: "Variables",
-      topicId: "python-variables",
-      status: "completed",
-      x: 140,
-      y: 155,
-      badge: "Completed",
-    },
-    // Center Hub (Active Current)
-    {
-      id: "functions",
-      title: "Functions",
-      topicId: "python-functions",
-      status: "current",
-      x: 370,
-      y: 200,
-      badge: "CURRENT • 78%",
-      progress: 78,
-    },
-    // Right Top Branch (Control Flow)
-    {
-      id: "conditions",
-      title: "Conditions",
-      topicId: "python-conditions",
-      status: "completed",
-      x: 600,
-      y: 70,
-      badge: "Completed",
-    },
-    {
-      id: "loops",
-      title: "Loops",
-      topicId: "python-lists-loops",
-      status: "completed",
-      x: 600,
-      y: 150,
-      badge: "Completed",
-    },
-    // Right Bottom Branch (Advanced & Locked)
-    {
-      id: "oop",
-      title: "OOP",
-      topicId: "python-dicts-oop",
-      status: "locked",
-      x: 600,
-      y: 220,
-      badge: "Locked",
-    },
-    {
-      id: "apis",
-      title: "APIs",
-      topicId: "python-apis",
-      status: "locked",
-      x: 600,
-      y: 285,
-      badge: "Locked",
-    },
-    {
-      id: "projects",
-      title: "Projects",
-      topicId: "python-projects",
-      status: "locked",
-      x: 600,
-      y: 350,
-      badge: "Locked",
-    },
-  ];
+  useEffect(() => {
+    Promise.all([api.roadmap().catch(() => null), api.dashboard().catch(() => null)])
+      .then(([rm, dash]) => {
+        if (rm?.nodes) setRoadmapNodes(rm.nodes);
+        if (dash?.continueLearning?.progress !== undefined) {
+          setCurrentProgress(dash.continueLearning.progress);
+        }
+      });
+  }, []);
+
+  const nodes = BASE_LAYOUT.map((slot, idx) => {
+    const dbNode = roadmapNodes.find(
+      (rn) => rn.title?.toLowerCase() === slot.key.toLowerCase()
+    );
+    const status = dbNode?.status || (idx === 0 ? "current" : "locked");
+    const badge =
+      status === "completed"
+        ? "Completed"
+        : status === "gap"
+        ? "Needs Review"
+        : status === "current"
+        ? `CURRENT • ${currentProgress}%`
+        : "Locked";
+
+    return {
+      id: slot.id,
+      title: dbNode?.title || slot.key,
+      topicId: dbNode?.topic_id || slot.topicId,
+      status,
+      x: slot.x,
+      y: slot.y,
+      badge,
+      progress: status === "current" ? currentProgress : status === "completed" ? 100 : 0,
+    };
+  });
 
   function handleNodeClick(node) {
     setActiveNode(node.id);

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { api } from "../api/client";
 import { useTheme } from "../auth/ThemeContext.jsx";
 import { CODING_QUESTIONS } from "../data/codingQuestions.js";
 
@@ -16,6 +17,7 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
   const [activeTab, setActiveTab] = useState("tests"); // "tests" | "terminal" | "hints"
   const [running, setRunning] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
+  const [sandboxState, setSandboxState] = useState(null);
 
   const [terminalOutput, setTerminalOutput] = useState(null);
   const [terminalError, setTerminalError] = useState(null);
@@ -25,6 +27,13 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
   const [revealedClues, setRevealedClues] = useState({});
   const [aiCustomHint, setAiCustomHint] = useState(null);
   const [aiHintLoading, setAiHintLoading] = useState(false);
+
+  useEffect(() => {
+    api
+      .sandboxStatus()
+      .then((s) => setSandboxState(s))
+      .catch(() => setSandboxState({ enabled: false, mode: "disabled", reason: "Sandbox status unavailable." }));
+  }, []);
 
   // When question changes, reset state
   useEffect(() => {
@@ -73,16 +82,20 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTerminalOutput("");
+        setTerminalError(data.error || `Sandbox execution unavailable (${res.status}).`);
+        setExecutionTime(null);
+        return;
+      }
       setTerminalOutput(data.stdout || "");
       setTerminalError(data.stderr || "");
-      setExecutionTime(data.time_ms ?? 24);
+      setExecutionTime(data.time_ms ?? 0);
     } catch (err) {
-      // Local fallback interpreter simulation
-      console.warn("Backend execution fallback:", err);
-      setTerminalOutput(">>> Execution Simulation:\n" + code.slice(0, 100) + "...\n[Done]");
-      setTerminalError(null);
-      setExecutionTime(15);
+      setTerminalOutput("");
+      setTerminalError(err.message || "Code execution service unreachable.");
+      setExecutionTime(null);
     } finally {
       setRunning(false);
     }
@@ -108,30 +121,33 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTestResults({
+          sandboxDisabled: true,
+          error: data.error || `Execution sandbox unavailable (${res.status}).`,
+          all_passed: false,
+          passed_count: 0,
+          total_count: activeQuestion.test_cases.length,
+          total_time_ms: 0,
+          test_cases_results: [],
+        });
+        return;
+      }
       setTestResults(data);
       if (data.all_passed && onComplete) {
         onComplete(activeQuestion.id);
       }
     } catch (err) {
-      // Local fallback test evaluator
-      console.warn("Backend test grading fallback:", err);
-      const simulatedResults = activeQuestion.test_cases.map((tc, i) => ({
-        name: tc.name,
-        input: tc.invocation,
-        expected: tc.expected,
-        actual: tc.expected,
-        passed: true,
-        time_ms: 12 + i * 4,
-      }));
       setTestResults({
-        all_passed: true,
-        passed_count: simulatedResults.length,
-        total_count: simulatedResults.length,
-        total_time_ms: 45,
-        test_cases_results: simulatedResults,
+        sandboxDisabled: true,
+        error: err.message || "Code execution service unreachable.",
+        all_passed: false,
+        passed_count: 0,
+        total_count: activeQuestion.test_cases.length,
+        total_time_ms: 0,
+        test_cases_results: [],
       });
-      if (onComplete) onComplete(activeQuestion.id);
     } finally {
       setEvaluating(false);
     }
@@ -158,8 +174,14 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
               <span className="text-xs font-mono font-bold uppercase tracking-wider text-violet-500">
                 Interactive Code Lab
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 font-bold">
-                Live Grader
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-bold ${
+                  sandboxState?.enabled
+                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                }`}
+              >
+                {sandboxState?.enabled ? "Docker Sandbox Ready" : "Sandbox Disabled (Host Mode)"}
               </span>
             </div>
             <h2 className={`font-display font-bold text-sm sm:text-base ${isLight ? "text-slate-900" : "text-white"}`}>
@@ -453,30 +475,39 @@ export default function CodeLab({ initialQuestionId, onComplete }) {
 
                   {testResults && (
                     <div className="space-y-3">
-                      {/* Overall Verdict Banner */}
-                      <div
-                        className={`p-3 rounded-2xl border flex items-center justify-between ${
-                          testResults.all_passed
-                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-                            : "bg-rose-500/10 border-rose-500/30 text-rose-500"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-base">{testResults.all_passed ? "🎉" : "❌"}</span>
-                          <span className="font-bold">
-                            {testResults.all_passed
-                              ? `ACCEPTED (CORRECT) — All ${testResults.total_count}/${testResults.total_count} Test Cases Passed!`
-                              : `INCORRECT — ${testResults.passed_count}/${testResults.total_count} Test Cases Passed`}
-                          </span>
+                      {testResults.sandboxDisabled ? (
+                        <div className="p-3 rounded-2xl border bg-amber-500/10 border-amber-500/30 text-amber-400">
+                          <p className="font-bold">SANDBOX UNAVAILABLE</p>
+                          <p className="text-[11px] mt-1">{testResults.error}</p>
                         </div>
-                        <span className="text-[11px] font-mono opacity-80">
-                          Total Runtime: {testResults.total_time_ms}ms
-                        </span>
-                      </div>
+                      ) : (
+                        <>
+                          {/* Overall Verdict Banner */}
+                          <div
+                            className={`p-3 rounded-2xl border flex items-center justify-between ${
+                              testResults.all_passed
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
+                                : "bg-rose-500/10 border-rose-500/30 text-rose-500"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-base">{testResults.all_passed ? "🎉" : "❌"}</span>
+                              <span className="font-bold">
+                                {testResults.all_passed
+                                  ? `ACCEPTED (CORRECT) — All ${testResults.total_count}/${testResults.total_count} Test Cases Passed!`
+                                  : `INCORRECT — ${testResults.passed_count}/${testResults.total_count} Test Cases Passed`}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-mono opacity-80">
+                              Total Runtime: {testResults.total_time_ms}ms
+                            </span>
+                          </div>
+                        </>
+                      )}
 
                       {/* Individual Test Case Breakdown */}
                       <div className="space-y-2">
-                        {testResults.test_cases_results.map((tc, idx) => (
+                        {(testResults.test_cases_results || []).map((tc, idx) => (
                           <div
                             key={idx}
                             className={`p-3 rounded-xl border text-[11px] flex flex-col gap-1.5 ${
