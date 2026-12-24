@@ -74,8 +74,8 @@ export default function AuthPage({ initialMode = "login" }) {
     setGoogleLoading(true);
     if (firebaseEnabled) {
       try {
-        await googleFirebaseLogin();
-        navigate("/dashboard");
+        const signedInUser = await googleFirebaseLogin();
+        if (signedInUser) navigate("/dashboard");
         return;
       } catch (err) {
         const code = err?.code || "";
@@ -105,15 +105,14 @@ export default function AuthPage({ initialMode = "login" }) {
     }
     setGithubLoading(true);
     try {
-      await githubFirebaseLogin();
-      navigate("/dashboard", { replace: true });
+      const signedInUser = await githubFirebaseLogin();
+      if (signedInUser) navigate("/dashboard", { replace: true });
     } catch (err) {
       const code = err?.code || "";
       if (
         (code === "auth/operation-not-allowed" ||
           code === "auth/configuration-not-found" ||
-          code === "auth/unauthorized-domain" ||
-          code === "auth/popup-blocked") &&
+          code === "auth/unauthorized-domain") &&
         typeof api.githubOAuthUrl === "function"
       ) {
         window.location.href = api.githubOAuthUrl(role);

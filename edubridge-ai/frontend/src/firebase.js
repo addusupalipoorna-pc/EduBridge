@@ -12,6 +12,7 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
 } from "firebase/auth";
@@ -90,7 +91,7 @@ export function formatFirebaseAuthError(err) {
   const map = {
     "auth/popup-closed-by-user": "Sign-in popup was closed before completing login. Please try again.",
     "auth/cancelled-popup-request": "Sign-in popup was canceled because another popup was opened.",
-    "auth/popup-blocked": "Sign-in popup was blocked by your browser. Please allow popups and retry.",
+    "auth/popup-blocked": "Sign-in popup was blocked by your browser. Redirecting to sign in...",
     "auth/account-exists-with-different-credential":
       "An account already exists with this email using a different sign-in provider (Google or Email/Password). Sign in with that method first.",
     "auth/credential-already-in-use": "This credential is already linked to another EduBridge AI account.",
@@ -197,17 +198,33 @@ export async function firebaseSignIn(email, password) {
   return { user: cred.user, idToken };
 }
 
+function shouldFallbackToRedirect(err) {
+  const code = err?.code || "";
+  return (
+    code === "auth/popup-blocked" ||
+    code === "auth/operation-not-supported-in-this-environment"
+  );
+}
+
 export async function firebaseGooglePopupSignIn() {
   if (!firebaseAuth || !googleProvider) {
     throw new Error("Firebase Google Sign-In is not configured.");
   }
-  const cred = await signInWithPopup(firebaseAuth, googleProvider);
-  await ensureFirestoreUserDoc(cred.user, {
-    name: cred.user.displayName || undefined,
-    avatar_url: cred.user.photoURL || undefined,
-  });
-  const idToken = await cred.user.getIdToken();
-  return { user: cred.user, idToken };
+  try {
+    const cred = await signInWithPopup(firebaseAuth, googleProvider);
+    await ensureFirestoreUserDoc(cred.user, {
+      name: cred.user.displayName || undefined,
+      avatar_url: cred.user.photoURL || undefined,
+    });
+    const idToken = await cred.user.getIdToken();
+    return { user: cred.user, idToken, redirected: false };
+  } catch (err) {
+    if (shouldFallbackToRedirect(err)) {
+      await signInWithRedirect(firebaseAuth, googleProvider);
+      return { user: null, idToken: null, redirected: true };
+    }
+    throw err;
+  }
 }
 
 export function getPendingGithubLink() {
@@ -233,8 +250,12 @@ export async function firebaseGithubPopupSignIn() {
       avatar_url: cred.user.photoURL || undefined,
     });
     const idToken = await cred.user.getIdToken();
-    return { user: cred.user, idToken };
+    return { user: cred.user, idToken, redirected: false };
   } catch (err) {
+    if (shouldFallbackToRedirect(err)) {
+      await signInWithRedirect(firebaseAuth, githubProvider);
+      return { user: null, idToken: null, redirected: true };
+    }
     if (err?.code === "auth/account-exists-with-different-credential") {
       const pendingCred = GithubAuthProvider.credentialFromError(err);
       if (pendingCred) {

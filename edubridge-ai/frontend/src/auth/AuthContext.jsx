@@ -197,8 +197,9 @@ export function AuthProvider({ children }) {
 
   async function googleFirebaseLogin() {
     try {
-      const { user: fbUser, idToken } = await firebaseGooglePopupSignIn();
-      return await exchangeFirebaseSession(fbUser, idToken);
+      const res = await firebaseGooglePopupSignIn();
+      if (res?.redirected || !res?.user || !res?.idToken) return null;
+      return await exchangeFirebaseSession(res.user, res.idToken);
     } catch (err) {
       const wrapped = new Error(formatFirebaseAuthError(err));
       wrapped.code = err?.code;
@@ -208,8 +209,9 @@ export function AuthProvider({ children }) {
 
   async function githubFirebaseLogin() {
     try {
-      const { user: fbUser, idToken } = await firebaseGithubPopupSignIn();
-      return await exchangeFirebaseSession(fbUser, idToken);
+      const res = await firebaseGithubPopupSignIn();
+      if (res?.redirected || !res?.user || !res?.idToken) return null;
+      return await exchangeFirebaseSession(res.user, res.idToken);
     } catch (err) {
       const wrapped = new Error(formatFirebaseAuthError(err));
       wrapped.code = err?.code;
