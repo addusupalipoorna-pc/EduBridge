@@ -157,6 +157,39 @@ export async function ensureFirestoreUserDoc(fbUser, profilePatch = {}) {
   }
 }
 
+export async function getFirestoreUserProfile(fbUser, extra = {}) {
+  if (!fbUser?.uid) return null;
+  let fsData = {};
+  if (firestoreDb) {
+    try {
+      const ref = await ensureFirestoreUserDoc(fbUser, {
+        name: extra.name || fbUser.displayName || undefined,
+        avatar_url: extra.avatarUrl || fbUser.photoURL || undefined,
+      });
+      if (ref) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) fsData = snap.data() || {};
+      }
+    } catch {
+      // Fall back to Firebase Auth profile fields
+    }
+  }
+  return {
+    id: fbUser.uid,
+    uid: fbUser.uid,
+    email: (fbUser.email || fsData.email || "").toLowerCase(),
+    name: fsData.name || extra.name || fbUser.displayName || "EduBridge Learner",
+    role: fsData.role || "student",
+    avatar_url: fsData.avatar_url || extra.avatarUrl || fbUser.photoURL || null,
+    preferred_language: fsData.preferred_language || "en",
+    skill_level: fsData.skill_level || "beginner",
+    career_goal: fsData.career_goal || "Python Developer",
+    daily_time_minutes: Number(fsData.daily_time_minutes || 30),
+    xp: Number(fsData.xp || 0),
+    streak_days: Number(fsData.streak_days || 0),
+  };
+}
+
 export async function syncFirestoreNotificationPrefs(uid, prefs) {
   if (!firestoreDb || !uid) return false;
   try {

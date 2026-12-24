@@ -13,6 +13,7 @@ import {
   firebaseSignIn,
   firebaseSignUp,
   formatFirebaseAuthError,
+  getFirestoreUserProfile,
   getPendingGithubLink,
   isFirebaseConfigured,
   isGithubLinkInProgress,
@@ -43,13 +44,26 @@ export function AuthProvider({ children }) {
     if (existing) return existing;
 
     const promise = (async () => {
-      const data = await api.firebaseSession(idToken, {
-        name: extra.name || fbUser.displayName,
-        avatarUrl: extra.avatarUrl || fbUser.photoURL,
-      });
-      if (data?.token) localStorage.setItem("edubridge_token", data.token);
-      setUser(data.user);
-      return data.user;
+      try {
+        const data = await api.firebaseSession(idToken, {
+          name: extra.name || fbUser.displayName,
+          avatarUrl: extra.avatarUrl || fbUser.photoURL,
+        });
+        if (data?.user) {
+          if (data?.token) localStorage.setItem("edubridge_token", data.token);
+          setUser(data.user);
+          return data.user;
+        }
+      } catch {
+        // Hosted static frontend without Flask backend: fall back to Firebase + Firestore profile
+      }
+      const fallbackUser = await getFirestoreUserProfile(fbUser, extra);
+      if (fallbackUser) {
+        if (idToken) localStorage.setItem("edubridge_token", idToken);
+        setUser(fallbackUser);
+        return fallbackUser;
+      }
+      return null;
     })().finally(() => {
       inFlightSessionRef.current.delete(key);
     });
@@ -152,10 +166,8 @@ export function AuthProvider({ children }) {
     if (isFirebaseConfigured && firebaseAuth && !isTestAddress) {
       try {
         const { user: fbUser, idToken } = await firebaseSignIn(email, password);
-        const data = await api.firebaseSession(idToken, { name: fbUser.displayName });
-        localStorage.setItem("edubridge_token", data.token);
-        setUser(data.user);
-        return data.user;
+        const synced = await exchangeFirebaseSession(fbUser, idToken, { name: fbUser.displayName });
+        if (synced) return synced;
       } catch (fbErr) {
         // Fallback to local SQLite backend login for migrated/local accounts
         try {
@@ -178,11 +190,9 @@ export function AuthProvider({ children }) {
     const isTestAddress = String(email || "").toLowerCase().endsWith("@test.local");
     if (isFirebaseConfigured && firebaseAuth && !isTestAddress) {
       try {
-        const { idToken } = await firebaseSignUp(name, email, password);
-        const data = await api.firebaseSession(idToken, { name });
-        localStorage.setItem("edubridge_token", data.token);
-        setUser(data.user);
-        return data.user;
+        const { user: fbUser, idToken } = await firebaseSignUp(name, email, password);
+        const synced = await exchangeFirebaseSession(fbUser, idToken, { name });
+        if (synced) return synced;
       } catch (err) {
         if (!isFirebaseProviderDisabledErr(err)) {
           throw err;

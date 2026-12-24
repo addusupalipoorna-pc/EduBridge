@@ -75,15 +75,16 @@ export default function AuthPage({ initialMode = "login" }) {
     if (firebaseEnabled) {
       try {
         const signedInUser = await googleFirebaseLogin();
-        if (signedInUser) navigate("/dashboard");
+        if (signedInUser) navigate("/dashboard", { replace: true });
         return;
       } catch (err) {
         const code = err?.code || "";
         if (code !== "auth/operation-not-allowed" && code !== "auth/configuration-not-found") {
           setError(err.message || "Firebase Google Sign-In failed.");
-          setGoogleLoading(false);
           return;
         }
+      } finally {
+        setGoogleLoading(false);
       }
     }
     window.location.href = api.googleOAuthUrl(role);
