@@ -24,7 +24,7 @@ export default function AuthCallback() {
         .then((data) => {
           if (data?.user) {
             updateUser(data.user);
-            navigate(data.user.role === "teacher" ? "/teacher" : "/dashboard", { replace: true });
+            navigate("/dashboard", { replace: true });
           } else {
             localStorage.removeItem("edubridge_token");
             navigate("/login?error=Authentication%20failed", { replace: true });
@@ -39,11 +39,17 @@ export default function AuthCallback() {
     }
   }, [searchParams, navigate, updateUser]);
 
+  const provider = searchParams.get("provider") || "OAuth";
+
   return (
     <div className="min-h-screen bg-[#080B14] flex items-center justify-center">
       <div className="flex flex-col items-center gap-3 text-slate-400">
         <div className="h-9 w-9 rounded-full border-2 border-violet-500 border-t-transparent animate-spin" />
-        <span className="font-display text-sm">Verifying your Google account with EduBridge AI…</span>
+        <span className="font-display text-sm">
+          {provider === "github"
+            ? "Verifying your GitHub account with EduBridge AI…"
+            : "Verifying your Google account with EduBridge AI…"}
+        </span>
       </div>
     </div>
   );

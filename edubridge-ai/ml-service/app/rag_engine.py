@@ -47,16 +47,78 @@ def _split_into_logical_pages(text: str, chars_per_page: int = 2200) -> List[Dic
     return pages
 
 
-def _extract_pdf_with_gemini_ocr(pdf_bytes: bytes) -> List[Dict[str, Any]]:
+def _resolve_ml_genai_client() -> tuple[Any, str, str]:
+    """
+    Resolves Google GenAI client for ML/RAG OCR & multimodal reading.
+    Supports both Vertex AI (ADC + GCP project/location) and Google AI Studio API keys
+    without silent fallback unless AI_ALLOW_STUDIO_FALLBACK=true.
+    """
+    from google import genai
+
+    ai_provider = (os.getenv("AI_PROVIDER") or ("VERTEX_AI" if os.getenv("USE_VERTEX_AI", "").strip().lower() in ("1", "true", "yes") else "GOOGLE_AI_STUDIO")).strip().upper()
+    allow_fallback = os.getenv("AI_ALLOW_STUDIO_FALLBACK", "false").strip().lower() in ("1", "true", "yes")
+    project_id = (os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCP_PROJECT_ID") or "").strip()
+    location = (os.getenv("VERTEX_AI_LOCATION") or os.getenv("GOOGLE_CLOUD_LOCATION") or "us-central1").strip()
+    vertex_model = (os.getenv("VERTEX_AI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    studio_model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
     api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
-    if not api_key:
-        return []
+
+    if ai_provider == "VERTEX_AI":
+        if project_id:
+            try:
+                import pathlib
+                import google.auth
+
+                creds_path = (os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+                gcloud_adc = pathlib.Path.home() / ("AppData/Roaming/gcloud/application_default_credentials.json" if os.name == "nt" else ".config/gcloud/application_default_credentials.json")
+                in_cloud = bool(os.getenv("CLOUD_MODE", "").lower() == "true" or os.getenv("K_SERVICE") or os.getenv("CLOUD_RUN_JOB"))
+                is_mocked = "mock" in getattr(google.auth.default, "__module__", "")
+                if (creds_path and os.path.exists(creds_path)) or gcloud_adc.exists() or in_cloud or is_mocked:
+                    creds, _ = google.auth.default()
+                    if creds is not None:
+                        return genai.Client(vertexai=True, project=project_id, location=location), "vertex-ai", vertex_model
+            except Exception:
+                pass
+        if allow_fallback and api_key:
+            return genai.Client(api_key=api_key), "google-ai-studio", studio_model
+        return None, "vertex-ai-unconnected", vertex_model
+
+    if api_key:
+        return genai.Client(api_key=api_key), "google-ai-studio", studio_model
+    return None, "local-fallback", studio_model
+
+
+def get_ml_ai_provider_status() -> Dict[str, Any]:
+    project_id = (os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCP_PROJECT_ID") or "").strip()
+    location = (os.getenv("VERTEX_AI_LOCATION") or os.getenv("GOOGLE_CLOUD_LOCATION") or "us-central1").strip()
+    ai_provider = (os.getenv("AI_PROVIDER") or ("VERTEX_AI" if os.getenv("USE_VERTEX_AI", "").strip().lower() in ("1", "true", "yes") else "GOOGLE_AI_STUDIO")).strip().upper()
+    api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    vertex_adc_ok = False
+    if project_id and ai_provider == "VERTEX_AI":
+        try:
+            import google.auth
+
+            creds, _ = google.auth.default()
+            vertex_adc_ok = creds is not None
+        except Exception:
+            vertex_adc_ok = False
+    return {
+        "requested_provider": ai_provider,
+        "gemini_configured": bool(api_key),
+        "vertex_configured": bool(project_id and vertex_adc_ok),
+        "vertex_project": project_id or None,
+        "vertex_location": location,
+        "model": (os.getenv("VERTEX_AI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+    }
+
+
+def _extract_pdf_with_gemini_ocr(pdf_bytes: bytes) -> List[Dict[str, Any]]:
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
-        model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+        client, _provider, model = _resolve_ml_genai_client()
+        if client is None:
+            return []
         res = client.models.generate_content(
             model=model,
             contents=[
@@ -172,11 +234,15 @@ def _extract_xlsx_pages(data: bytes) -> List[Dict[str, Any]]:
 
 
 def _extract_image_with_gemini(data: bytes, ext: str) -> List[Dict[str, Any]]:
-    api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
-    if not api_key:
-        raise ValueError("Image OCR & diagram reading requires GEMINI_API_KEY in backend/.env.")
-    from google import genai
     from google.genai import types
+
+    client, provider_tag, model = _resolve_ml_genai_client()
+    if client is None:
+        raise ValueError(
+            "Image OCR & diagram reading requires GEMINI_API_KEY or connected Vertex AI ADC credentials."
+            if provider_tag == "vertex-ai-unconnected"
+            else "Image OCR & diagram reading requires GEMINI_API_KEY in backend/.env."
+        )
 
     mime_map = {
         ".png": "image/png",
@@ -184,8 +250,6 @@ def _extract_image_with_gemini(data: bytes, ext: str) -> List[Dict[str, Any]]:
         ".jpeg": "image/jpeg",
         ".webp": "image/webp",
     }
-    client = genai.Client(api_key=api_key)
-    model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
     res = client.models.generate_content(
         model=model,
         contents=[

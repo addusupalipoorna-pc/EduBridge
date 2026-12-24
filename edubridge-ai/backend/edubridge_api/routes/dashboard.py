@@ -5,6 +5,7 @@ from flask import Blueprint, g, jsonify
 from ..db import query_all, query_one
 from ..middleware.auth import require_auth
 from ..services.gemini_service import get_ai_config_status
+from ..services.streak_service import sync_user_streak
 from .topics import ensure_roadmap
 
 dashboard_bp = Blueprint("dashboard", __name__)
@@ -27,6 +28,7 @@ def _parse_utc_ts(val: str | None, fallback_ms: float) -> float:
 def summary():
     user_id = g.user["id"]
     ensure_roadmap(user_id)
+    synced_streak = sync_user_streak(user_id)
 
     user = query_one("SELECT * FROM users WHERE id = ?", (user_id,))
     if not user:
@@ -92,8 +94,8 @@ def summary():
         avg_ret_score = 0
         topics_at_risk = 0
 
-    topics_mastered = sum(1 for t in study_topics if t["status"] == "mastered") + completed_topics
-    total_topics_learned = len(study_topics) + completed_topics
+    topics_mastered = sum(1 for t in study_topics if t["status"] == "mastered")
+    total_topics_learned = len(study_topics)
     pending_revisions = (
         query_one("SELECT COUNT(*) as n FROM revision_tasks WHERE user_id = ? AND status = 'pending'", (user_id,)) or {"n": 0}
     )["n"]
@@ -209,9 +211,11 @@ def summary():
             "chapterName": active_tracked.get("chapter_name") or "",
             "progress": t_progress,
             "studyMinutes": active_tracked.get("total_study_minutes") or 0,
+            "totalMinutes": active_tracked.get("total_study_minutes") or 0,
             "revisionCount": active_tracked.get("revision_count") or 0,
-            "riskCategory": t_pred["risk_category"] if t_pred else None,
-            "nextRevisionDate": t_pred["recommended_next_revision_at"] if t_pred else None,
+            "riskCategory": t_pred.get("risk_category") if t_pred else None,
+            "nextRevisionDate": t_pred.get("recommended_revision_date") if t_pred else None,
+            "actionUrl": "/tracker",
         }
 
     overall_progress = avg_ret_score if study_topics else 0
@@ -223,7 +227,7 @@ def summary():
                 "name": user["name"],
                 "role": user["role"],
                 "xp": user["xp"],
-                "streak": user["streak"],
+                "streak": synced_streak,
                 "preferred_language": user["preferred_language"],
                 "skill_level": user["skill_level"],
                 "daily_time_minutes": user["daily_time_minutes"],
@@ -248,7 +252,7 @@ def summary():
                 "problems": total_problems,
                 "topics": completed_topics,
                 "totalTopics": total_topics,
-                "streak": user["streak"],
+                "streak": synced_streak,
             },
             "skillMastery": skill_mastery_rows,
             "learningGaps": [

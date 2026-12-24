@@ -4,23 +4,17 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   LayoutGrid,
   BookOpen,
-  GitBranch,
   Code2,
   Sparkles,
-  Target,
   Layers,
   BarChart3,
   Brain,
   CalendarClock,
-  FileText,
   NotebookPen,
+  FileText,
   ListChecks,
-  Users,
   LogOut,
   X,
-  Clock,
-  AlertTriangle,
-  ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { useTheme } from "../auth/ThemeContext.jsx";
@@ -28,22 +22,17 @@ import { useTheme } from "../auth/ThemeContext.jsx";
 const CORE_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutGrid },
   { to: "/tracker", label: "Study Tracker", icon: NotebookPen },
+  { to: "/pdf-lab", label: "PDF & Document Lab", icon: FileText },
   { to: "/retention", label: "Retention AI", icon: Brain },
   { to: "/planner", label: "Revision Planner", icon: CalendarClock },
-  { to: "/recall", label: "Delayed Recall", icon: Clock },
-  { to: "/gaps", label: "Learning Gaps", icon: AlertTriangle },
   { to: "/quizzes", label: "AI Quiz Studio", icon: ListChecks },
-  { to: "/pdf-lab", label: "PDF Lab & RAG", icon: FileText },
-  { to: "/analytics", label: "Analytics & Graph", icon: BarChart3 },
-  { to: "/privacy", label: "Privacy & AI Ethics", icon: ShieldCheck },
+  { to: "/analytics", label: "Analytics & Gaps", icon: BarChart3 },
 ];
 
 const CURRICULUM_ITEMS = [
-  { to: "/courses", label: "Courses", icon: BookOpen },
-  { to: "/roadmaps", label: "Roadmaps", icon: GitBranch },
+  { to: "/courses", label: "Courses & Roadmaps", icon: BookOpen },
   { to: "/codelab", label: "Code Lab", icon: Code2 },
   { to: "/tutor", label: "AI Tutor", icon: Sparkles },
-  { to: "/practice", label: "Practice", icon: Target },
   { to: "/projects", label: "Projects", icon: Layers },
 ];
 
@@ -131,7 +120,9 @@ export default function Sidebar({ onOpenProfile }) {
             className={({ isActive }) =>
               `group relative flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-200 ${
                 isActive
-                  ? "bg-violet-600/15 text-violet-400 border border-violet-500/30 shadow-xs"
+                  ? isLight
+                    ? "bg-gradient-to-r from-violet-600 to-indigo-500 text-white shadow-sm border border-transparent"
+                    : "bg-gradient-to-r from-violet-600/90 to-indigo-600/80 text-white border border-violet-400/30 shadow-sm"
                   : isLight
                   ? "text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
@@ -155,7 +146,9 @@ export default function Sidebar({ onOpenProfile }) {
             className={({ isActive }) =>
               `group relative flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-200 ${
                 isActive
-                  ? "bg-violet-600/15 text-violet-400 border border-violet-500/30"
+                  ? isLight
+                    ? "bg-gradient-to-r from-violet-600 to-indigo-500 text-white shadow-sm border border-transparent"
+                    : "bg-gradient-to-r from-violet-600/90 to-indigo-600/80 text-white border border-violet-400/30 shadow-sm"
                   : isLight
                   ? "text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
@@ -166,25 +159,6 @@ export default function Sidebar({ onOpenProfile }) {
             <span className={isMobile ? "block" : "hidden lg:block"}>{it.label}</span>
           </NavLink>
         ))}
-
-        <div className={`mx-3 my-2 h-px ${isLight ? "bg-slate-200" : "bg-slate-800"}`} />
-
-        <NavLink
-          to="/teacher"
-          onClick={() => setMobileOpen(false)}
-          className={({ isActive }) =>
-            `group relative flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-200 ${
-              isActive
-                ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
-                : isLight
-                ? "text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-            }`
-          }
-        >
-          <Users className="h-4 w-4 shrink-0" />
-          <span className={isMobile ? "block" : "hidden lg:block"}>Teacher View</span>
-        </NavLink>
       </nav>
 
       {/* User info + logout */}
@@ -240,7 +214,7 @@ export default function Sidebar({ onOpenProfile }) {
   return (
     <>
       <aside
-        className={`hidden md:flex md:w-[72px] lg:w-[232px] flex-col shrink-0 border-r transition-colors duration-300 relative z-20 ${
+        className={`hidden md:flex md:w-[72px] lg:w-[232px] h-screen h-[100dvh] sticky top-0 flex-col shrink-0 overflow-hidden border-r transition-colors duration-300 relative z-20 ${
           isLight ? "border-slate-200 bg-white" : "border-slate-800 bg-[#080B14]"
         }`}
       >
@@ -263,7 +237,7 @@ export default function Sidebar({ onOpenProfile }) {
               animate={{ x: 0 }}
               exit={{ x: -280 }}
               transition={{ type: "spring", damping: 28, stiffness: 280 }}
-              className={`relative w-64 max-w-[80vw] h-full border-r shadow-2xl z-10 ${
+              className={`relative w-64 max-w-[80vw] h-[100dvh] overflow-hidden border-r shadow-2xl z-10 ${
                 isLight ? "bg-white border-slate-200" : "bg-[#080B14] border-slate-800"
               }`}
             >

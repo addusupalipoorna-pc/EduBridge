@@ -267,7 +267,7 @@ function MessageBubble({ m, isLight }) {
 
             {m.aiProvider && (
               <div className="text-[9px] font-mono text-slate-400">
-                {m.isLiveGemini ? `✦ Gemini (${m.aiProvider})` : `Local Grounded Fallback (${m.fallbackReason || "local"})`}
+                {m.isLiveGemini ? "✦ Adaptive AI" : "Local Grounded Fallback"}
               </div>
             )}
 

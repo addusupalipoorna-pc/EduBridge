@@ -14,9 +14,6 @@ import {
   ClipboardPaste,
   Search,
 } from "lucide-react";
-import Sidebar from "../components/Sidebar.jsx";
-import TopBar from "../components/TopBar.jsx";
-import ProfileModal from "../components/ProfileModal.jsx";
 import { useTheme } from "../auth/ThemeContext.jsx";
 import { useToast } from "../components/ToastContext.jsx";
 import { api } from "../api/client";
@@ -31,7 +28,7 @@ const QUICK_PROMPTS = [
   "Create a structured step-by-step study guide from this material",
 ];
 
-export default function PdfLab() {
+export default function DocumentLabPanel() {
   const { theme } = useTheme();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -59,7 +56,6 @@ export default function PdfLab() {
   const [qaMessages, setQaMessages] = useState([]);
   const [asking, setAsking] = useState(false);
   const [flippedCardId, setFlippedCardId] = useState(null);
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   async function loadDocChunks(docId) {
     if (!docId) {
@@ -170,8 +166,8 @@ export default function PdfLab() {
           : prev
       );
       toast({
-        title: res.isLiveGemini ? "Gemini Analyzed All Concepts" : "Local Concept Extraction Complete",
-        description: `${res.concepts?.length || 0} concepts analyzed (${res.aiProvider}).`,
+        title: res.isLiveGemini ? "AI Analyzed All Concepts" : "Local Concept Extraction Complete",
+        description: `${res.concepts?.length || 0} concepts analyzed.`,
         type: "ai",
       });
     } catch (err) {
@@ -253,12 +249,7 @@ export default function PdfLab() {
   const conceptDetails = selectedDoc?.concept_details || [];
 
   return (
-    <div className={`min-h-screen flex font-sans ${isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"}`}>
-      <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
-      <div className="flex-1 flex flex-col min-w-0">
-        <TopBar title="Document Reader, Concept Analyzer & RAG Lab" onOpenProfile={() => setProfileModalOpen(true)} />
-
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-7 space-y-6 max-w-6xl w-full mx-auto">
+    <div className="space-y-6">
           {/* Header & Upload / Paste Controls */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
@@ -268,7 +259,7 @@ export default function PdfLab() {
               </h2>
               <p className="text-xs text-slate-400 mt-1">
                 Reads <strong>PDF, DOCX, PPTX, ODT, XLSX, HTML, TXT, MD, CSV, JSON, code files, and Images</strong> · Uses{" "}
-                {aiConfig?.status === "connected" ? "Gemini + local RAG" : "local TF-IDF/SVD RAG"} · Read extracted text, analyze all concepts, and prompt anything.
+                {aiConfig?.status === "connected" ? "Adaptive AI + Local RAG" : "local TF-IDF/SVD RAG"} · Read extracted text, analyze all concepts, and prompt anything.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 self-start">
@@ -623,7 +614,7 @@ export default function PdfLab() {
                                         : "bg-slate-700/30 text-slate-400 border-slate-700"
                                     }`}
                                   >
-                                    {m.isLiveGemini ? `Live Gemini (${m.aiProvider})` : `Local RAG Fallback (${m.fallbackReason || "local"})`}
+                                    {m.isLiveGemini ? "Adaptive AI" : "Local RAG Fallback"}
                                   </span>
                                   {m.retrievalProvider && (
                                     <span className="px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
@@ -718,9 +709,6 @@ export default function PdfLab() {
               )}
             </div>
           </div>
-        </main>
-      </div>
-      <ProfileModal isOpen={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
     </div>
   );
 }

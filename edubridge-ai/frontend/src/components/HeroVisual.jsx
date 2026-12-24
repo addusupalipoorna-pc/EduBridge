@@ -61,8 +61,9 @@ export default function HeroVisual() {
 
   // Ensure video plays smoothly
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.play().catch(() => {});
+    const p = videoRef.current?.play?.();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {});
     }
   }, [activeTab]);
 

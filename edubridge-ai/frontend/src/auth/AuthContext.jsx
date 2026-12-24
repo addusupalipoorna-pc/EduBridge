@@ -1,16 +1,21 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import {
+  clearPendingGithubLink,
   ensureFirestoreUserDoc,
   firebaseAuth,
+  firebaseCheckRedirectResult,
   firebaseGithubPopupSignIn,
   firebaseGooglePopupSignIn,
+  firebaseLinkGithubViaGooglePopup,
   firebaseLogout,
   firebaseSendResetEmail,
   firebaseSignIn,
   firebaseSignUp,
   formatFirebaseAuthError,
+  getPendingGithubLink,
   isFirebaseConfigured,
+  isGithubLinkInProgress,
   onAuthStateChanged,
 } from "../firebase";
 
@@ -30,6 +35,28 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(
     () => Boolean(localStorage.getItem("edubridge_token")) || Boolean(isFirebaseConfigured && firebaseAuth)
   );
+  const inFlightSessionRef = useRef(new Map());
+
+  async function exchangeFirebaseSession(fbUser, idToken, extra = {}) {
+    const key = fbUser.uid;
+    const existing = inFlightSessionRef.current.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const data = await api.firebaseSession(idToken, {
+        name: extra.name || fbUser.displayName,
+        avatarUrl: extra.avatarUrl || fbUser.photoURL,
+      });
+      if (data?.token) localStorage.setItem("edubridge_token", data.token);
+      setUser(data.user);
+      return data.user;
+    })().finally(() => {
+      inFlightSessionRef.current.delete(key);
+    });
+
+    inFlightSessionRef.current.set(key, promise);
+    return promise;
+  }
 
   useEffect(() => {
     let active = true;
@@ -48,8 +75,8 @@ export function AuthProvider({ children }) {
           localStorage.removeItem("edubridge_token");
           setUser(null);
         }
-      } catch {
-        if (active) {
+      } catch (err) {
+        if (active && (err?.status === 401 || err?.status === 403)) {
           localStorage.removeItem("edubridge_token");
           setUser(null);
         }
@@ -59,14 +86,22 @@ export function AuthProvider({ children }) {
     }
 
     if (isFirebaseConfigured && firebaseAuth) {
+      firebaseCheckRedirectResult()
+        .then(async (res) => {
+          if (active && res?.user && res?.idToken) {
+            await exchangeFirebaseSession(res.user, res.idToken);
+          }
+        })
+        .catch(() => {});
+
       const unsub = onAuthStateChanged(firebaseAuth, async (fbUser) => {
         if (!active) return;
+        if (isGithubLinkInProgress()) return;
         if (fbUser) {
           try {
             const idToken = await fbUser.getIdToken();
-            const data = await api.firebaseSession(idToken, { name: fbUser.displayName });
-            if (data?.token) localStorage.setItem("edubridge_token", data.token);
-            if (active) setUser(data.user);
+            const syncedUser = await exchangeFirebaseSession(fbUser, idToken);
+            if (active && syncedUser) setUser(syncedUser);
             ensureFirestoreUserDoc(fbUser, { name: fbUser.displayName });
           } catch {
             await hydrateFromBackendToken();
@@ -89,28 +124,48 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  async function refreshUser() {
+    const token = localStorage.getItem("edubridge_token");
+    if (!token) return null;
+    try {
+      const data = await api.me();
+      if (data?.user) {
+        setUser(data.user);
+        return data.user;
+      }
+    } catch {
+      // Preserve current session state if background refresh fails
+    }
+    return null;
+  }
+
+  useEffect(() => {
+    const onRefresh = () => {
+      refreshUser();
+    };
+    window.addEventListener("edubridge:refresh-user", onRefresh);
+    return () => window.removeEventListener("edubridge:refresh-user", onRefresh);
+  }, []);
+
   async function login(email, password) {
-    if (isFirebaseConfigured && firebaseAuth) {
+    const isTestAddress = String(email || "").toLowerCase().endsWith("@test.local");
+    if (isFirebaseConfigured && firebaseAuth && !isTestAddress) {
       try {
         const { user: fbUser, idToken } = await firebaseSignIn(email, password);
         const data = await api.firebaseSession(idToken, { name: fbUser.displayName });
         localStorage.setItem("edubridge_token", data.token);
         setUser(data.user);
         return data.user;
-      } catch (err) {
-        // Legacy SQLite account migration path: allow verified legacy login without duplicate creation
-        const code = err?.code || "";
-        if (
-          code === "auth/user-not-found" ||
-          code === "auth/invalid-credential" ||
-          isFirebaseProviderDisabledErr(err)
-        ) {
+      } catch (fbErr) {
+        // Fallback to local SQLite backend login for migrated/local accounts
+        try {
           const legacyData = await api.login({ email, password });
           localStorage.setItem("edubridge_token", legacyData.token);
           setUser(legacyData.user);
           return legacyData.user;
+        } catch (apiErr) {
+          throw new Error(apiErr?.message || formatFirebaseAuthError(fbErr));
         }
-        throw err;
       }
     }
     const data = await api.login({ email, password });
@@ -143,13 +198,7 @@ export function AuthProvider({ children }) {
   async function googleFirebaseLogin() {
     try {
       const { user: fbUser, idToken } = await firebaseGooglePopupSignIn();
-      const data = await api.firebaseSession(idToken, {
-        name: fbUser.displayName,
-        avatarUrl: fbUser.photoURL,
-      });
-      localStorage.setItem("edubridge_token", data.token);
-      setUser(data.user);
-      return data.user;
+      return await exchangeFirebaseSession(fbUser, idToken);
     } catch (err) {
       const wrapped = new Error(formatFirebaseAuthError(err));
       wrapped.code = err?.code;
@@ -160,13 +209,22 @@ export function AuthProvider({ children }) {
   async function githubFirebaseLogin() {
     try {
       const { user: fbUser, idToken } = await firebaseGithubPopupSignIn();
-      const data = await api.firebaseSession(idToken, {
-        name: fbUser.displayName,
-        avatarUrl: fbUser.photoURL,
-      });
-      localStorage.setItem("edubridge_token", data.token);
-      setUser(data.user);
-      return data.user;
+      return await exchangeFirebaseSession(fbUser, idToken);
+    } catch (err) {
+      const wrapped = new Error(formatFirebaseAuthError(err));
+      wrapped.code = err?.code;
+      if (err?.code === "auth/account-exists-with-different-credential") {
+        const pending = getPendingGithubLink();
+        wrapped.conflictEmail = pending.email || err?.customData?.email || "";
+      }
+      throw wrapped;
+    }
+  }
+
+  async function linkPendingGithubWithGoogle() {
+    try {
+      const { user: fbUser, idToken } = await firebaseLinkGithubViaGooglePopup();
+      return await exchangeFirebaseSession(fbUser, idToken);
     } catch (err) {
       const wrapped = new Error(formatFirebaseAuthError(err));
       wrapped.code = err?.code;
@@ -186,9 +244,10 @@ export function AuthProvider({ children }) {
   }
 
   async function logout() {
-    localStorage.removeItem("edubridge_token");
-    await firebaseLogout();
     setUser(null);
+    localStorage.removeItem("edubridge_token");
+    clearPendingGithubLink();
+    await firebaseLogout().catch(() => {});
   }
 
   function updateUser(patch) {
@@ -204,10 +263,12 @@ export function AuthProvider({ children }) {
         signup,
         googleFirebaseLogin,
         githubFirebaseLogin,
+        linkPendingGithubWithGoogle,
         googleTokenLogin,
         resetPassword,
         logout,
         updateUser,
+        refreshUser,
         firebaseEnabled: isFirebaseConfigured,
       }}
     >
@@ -226,10 +287,12 @@ export function useAuth() {
       signup: async () => null,
       googleFirebaseLogin: async () => null,
       githubFirebaseLogin: async () => null,
+      linkPendingGithubWithGoogle: async () => null,
       googleTokenLogin: async () => null,
       resetPassword: async () => false,
       logout: () => {},
       updateUser: () => {},
+      refreshUser: async () => null,
       firebaseEnabled: false,
     }
   );

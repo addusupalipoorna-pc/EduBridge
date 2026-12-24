@@ -5,6 +5,8 @@ import {
   connectAuthEmulator,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
+  linkWithCredential,
   onAuthStateChanged,
   onIdTokenChanged,
   sendPasswordResetEmail,
@@ -48,6 +50,8 @@ let firestoreDb = null;
 let googleProvider = null;
 let githubProvider = null;
 let emulatorsBound = false;
+let pendingGithubAuth = null;
+let githubLinkInProgress = false;
 
 if (isFirebaseConfigured) {
   firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -206,17 +210,94 @@ export async function firebaseGooglePopupSignIn() {
   return { user: cred.user, idToken };
 }
 
+export function getPendingGithubLink() {
+  return {
+    hasCredential: Boolean(pendingGithubAuth?.credential),
+    email: pendingGithubAuth?.email || "",
+  };
+}
+
+export function clearPendingGithubLink() {
+  pendingGithubAuth = null;
+}
+
 export async function firebaseGithubPopupSignIn() {
   if (!firebaseAuth || !githubProvider) {
     throw new Error("Firebase GitHub Sign-In is not configured.");
   }
-  const cred = await signInWithPopup(firebaseAuth, githubProvider);
-  await ensureFirestoreUserDoc(cred.user, {
-    name: cred.user.displayName || undefined,
-    avatar_url: cred.user.photoURL || undefined,
-  });
-  const idToken = await cred.user.getIdToken();
-  return { user: cred.user, idToken };
+  pendingGithubAuth = null;
+  try {
+    const cred = await signInWithPopup(firebaseAuth, githubProvider);
+    await ensureFirestoreUserDoc(cred.user, {
+      name: cred.user.displayName || undefined,
+      avatar_url: cred.user.photoURL || undefined,
+    });
+    const idToken = await cred.user.getIdToken();
+    return { user: cred.user, idToken };
+  } catch (err) {
+    if (err?.code === "auth/account-exists-with-different-credential") {
+      const pendingCred = GithubAuthProvider.credentialFromError(err);
+      if (pendingCred) {
+        pendingGithubAuth = {
+          credential: pendingCred,
+          email: err?.customData?.email || "",
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+export function isGithubLinkInProgress() {
+  return githubLinkInProgress;
+}
+
+export async function firebaseLinkGithubViaGooglePopup() {
+  if (!firebaseAuth || !googleProvider) {
+    throw new Error("Firebase Google Sign-In is not configured.");
+  }
+  if (!pendingGithubAuth?.credential) {
+    throw new Error("No pending GitHub credential to link. Click Continue with GitHub first.");
+  }
+  githubLinkInProgress = true;
+  try {
+    const cred = await signInWithPopup(firebaseAuth, googleProvider);
+    await linkWithCredential(cred.user, pendingGithubAuth.credential);
+    pendingGithubAuth = null;
+    await ensureFirestoreUserDoc(cred.user, {
+      name: cred.user.displayName || undefined,
+      avatar_url: cred.user.photoURL || undefined,
+    });
+    const idToken = await cred.user.getIdToken(true);
+    return { user: cred.user, idToken };
+  } finally {
+    githubLinkInProgress = false;
+  }
+}
+
+export async function firebaseCheckRedirectResult() {
+  if (!firebaseAuth) return null;
+  try {
+    const cred = await getRedirectResult(firebaseAuth);
+    if (!cred?.user) return null;
+    await ensureFirestoreUserDoc(cred.user, {
+      name: cred.user.displayName || undefined,
+      avatar_url: cred.user.photoURL || undefined,
+    });
+    const idToken = await cred.user.getIdToken();
+    return { user: cred.user, idToken };
+  } catch (err) {
+    if (err?.code === "auth/account-exists-with-different-credential") {
+      const pendingCred = GithubAuthProvider.credentialFromError(err);
+      if (pendingCred) {
+        pendingGithubAuth = {
+          credential: pendingCred,
+          email: err?.customData?.email || "",
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function firebaseSendResetEmail(email) {

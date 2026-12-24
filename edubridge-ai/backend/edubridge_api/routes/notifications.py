@@ -125,12 +125,12 @@ def run_due_reminders_check(user_id: Optional[str] = None) -> dict:
             if not exists:
                 body = f"{len(due_recalls)} delayed-recall assessment(s) ready (Day {due_recalls[0]['interval_day']}). Test memory recall now."
                 execute_sql(
-                    "INSERT INTO notifications (id, user_id, type, title, message, action_url) VALUES (?, ?, 'recall_reminder', ?, ?, '/recall')",
+                    "INSERT INTO notifications (id, user_id, type, title, message, action_url) VALUES (?, ?, 'recall_reminder', ?, ?, '/retention')",
                     (new_id(), uid, msg_key, body),
                 )
                 created_count += 1
                 if prefs["_tokens"]:
-                    fcm_results.append(send_fcm_push(prefs["_tokens"], msg_key, body, {"action_url": "/recall"}))
+                    fcm_results.append(send_fcm_push(prefs["_tokens"], msg_key, body, {"action_url": "/retention"}))
 
     return {"checkedUsers": len(users), "notificationsCreated": created_count, "fcmDispatches": fcm_results}
 

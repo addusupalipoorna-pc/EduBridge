@@ -191,3 +191,37 @@ def test_hyperparameter_tuning_unified_split_and_bundle_cache():
     res3 = predict_retention_batch(topics, historical_observations=[])
     assert res3["model_metrics"]["cache_hit"] is False
     assert len(res3["predictions"]) == 1
+
+
+def test_ml_rag_vertex_ai_provider_selection_and_health(monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from app import rag_engine
+
+    monkeypatch.setenv("AI_PROVIDER", "VERTEX_AI")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "edu-bridge-ai-180e3")
+    monkeypatch.setenv("VERTEX_AI_LOCATION", "us-central1")
+    monkeypatch.setenv("AI_ALLOW_STUDIO_FALLBACK", "false")
+
+    # Without ADC and fallback disabled -> vertex-ai-unconnected
+    with patch("google.auth.default", side_effect=RuntimeError("no adc")):
+        c, tag, _ = rag_engine._resolve_ml_genai_client()
+        assert c is None and tag == "vertex-ai-unconnected"
+
+    # With ADC -> constructs genai.Client(vertexai=True, ...)
+    fake_vertex = MagicMock()
+    with (
+        patch("google.auth.default", return_value=(object(), "edu-bridge-ai-180e3")),
+        patch("google.genai.Client", return_value=fake_vertex) as mock_cls,
+    ):
+        c2, tag2, model2 = rag_engine._resolve_ml_genai_client()
+        assert c2 is fake_vertex and tag2 == "vertex-ai"
+        assert model2 == "gemini-2.5-flash"
+        mock_cls.assert_called_once_with(vertexai=True, project="edu-bridge-ai-180e3", location="us-central1")
+
+        st = rag_engine.get_ml_ai_provider_status()
+        assert st["vertex_configured"] is True
+        assert st["vertex_project"] == "edu-bridge-ai-180e3"
+
+    tc = TestClient(app)
+    hr = tc.get("/health")
+    assert hr.status_code == 200 and "ai" in hr.json()

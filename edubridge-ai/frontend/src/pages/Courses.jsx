@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar.jsx";
 import TopBar from "../components/TopBar.jsx";
 import ProfileModal from "../components/ProfileModal.jsx";
-import { useAuth } from "../auth/AuthContext.jsx";
+import RoadmapTracksPanel from "../components/RoadmapTracksPanel.jsx";
 import { getYouTubeEmbedUrl } from "../utils/youtube.js";
 
 const COURSES = [
@@ -494,12 +494,17 @@ const COURSES = [
 const CATEGORIES = ["All", "Programming", "Computer Science", "Web Dev", "AI & Data"];
 
 export default function Courses() {
-  const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewMode = searchParams.get("view") === "roadmaps" ? "roadmaps" : "catalog";
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState(null);
+
+  function switchView(nextView) {
+    setSearchParams(nextView === "roadmaps" ? { view: "roadmaps" } : {}, { replace: true });
+  }
 
   const filtered = COURSES.filter((c) => {
     const q = search.toLowerCase();
@@ -512,39 +517,72 @@ export default function Courses() {
   });
 
   return (
-    <div className="min-h-screen flex bg-[#080B14] text-slate-100 selection:bg-violet-500/30 font-sans">
+    <div className="h-screen h-[100dvh] overflow-hidden flex bg-[#080B14] text-slate-100 selection:bg-violet-500/30 font-sans">
       <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
 
-      <div className="flex-1 flex flex-col min-w-0 bg-[#080B14] relative overflow-hidden">
-        <TopBar title="Courses & Tracks" onOpenProfile={() => setProfileModalOpen(true)} />
+      <div className="flex-1 flex flex-col min-w-0 h-full bg-[#080B14] relative overflow-hidden">
+        <TopBar title="Courses & Learning Roadmaps" onOpenProfile={() => setProfileModalOpen(true)} />
 
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-7 space-y-6 scroll-smooth">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-800/80">
+          {/* Header & Merged View Tabs */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
             <div>
               <h1 className="font-display font-bold text-2xl text-white">
-                Course Tracks & Syllabus
+                Courses &amp; Learning Roadmaps
               </h1>
               <p className="text-xs text-slate-400 mt-1">
-                {COURSES.length} curated courses · 99+ YouTube resources · AI-powered adaptive tutoring
+                {COURSES.length} curated courses · 99+ YouTube resources · 4 domain roadmaps &amp; workspace launch
               </p>
             </div>
 
-            {/* Search */}
-            <div className="relative">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <circle cx="11" cy="11" r="8" strokeWidth="2" />
-                <path d="m21 21-4.35-4.35" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Search courses..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 pr-4 py-2 rounded-xl bg-[#121829] border border-slate-700 text-slate-200 text-sm placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors w-52"
-              />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex p-1 rounded-2xl bg-[#121829] border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => switchView("catalog")}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === "catalog"
+                      ? "bg-violet-600 text-white shadow-md"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Course Catalog
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchView("roadmaps")}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === "roadmaps"
+                      ? "bg-violet-600 text-white shadow-md"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Learning Roadmaps
+                </button>
+              </div>
+
+              {viewMode === "catalog" && (
+                <div className="relative">
+                  <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <circle cx="11" cy="11" r="8" strokeWidth="2" />
+                    <path d="m21 21-4.35-4.35" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                  <input
+                    type="text"
+                    placeholder="Search courses..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="pl-9 pr-4 py-2 rounded-xl bg-[#121829] border border-slate-700 text-slate-200 text-sm placeholder-slate-500 focus:outline-none focus:border-violet-500 transition-colors w-52"
+                  />
+                </div>
+              )}
             </div>
           </div>
+
+          {viewMode === "roadmaps" ? (
+            <RoadmapTracksPanel />
+          ) : (
+            <>
 
           {/* Category Filter Pills */}
           <div className="flex flex-wrap gap-2">
@@ -677,6 +715,8 @@ export default function Courses() {
                 Clear filters
               </button>
             </div>
+          )}
+            </>
           )}
         </main>
       </div>

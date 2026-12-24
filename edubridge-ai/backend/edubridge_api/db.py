@@ -184,10 +184,33 @@ def query_one(sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Optional[di
 
 def execute_sql(sql: str, params: tuple[Any, ...] | list[Any] = (), commit: bool = True) -> int:
     conn = get_db()
-    cur = conn.execute(sql, params)
-    if commit:
-        conn.commit()
-    return cur.rowcount
+    try:
+        cur = conn.execute(sql, params)
+        if commit:
+            conn.commit()
+        return cur.rowcount
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+
+
+def close_thread_db() -> None:
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            if getattr(conn, "in_transaction", False):
+                conn.rollback()
+        except Exception:
+            pass
+    pg_conn = getattr(_local, "pg_conn", None)
+    if pg_conn is not None:
+        try:
+            pg_conn.rollback()
+        except Exception:
+            pass
 
 
 @contextmanager

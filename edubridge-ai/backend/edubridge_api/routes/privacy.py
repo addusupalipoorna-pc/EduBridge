@@ -10,7 +10,7 @@ from ..middleware.security import clamp_int, sanitize_text
 from ..services.cloud_observability import get_observability_snapshot
 from ..services.firebase_service import get_firebase_status
 from ..services.gcp_service import get_gcp_config, probe_gcs_bucket
-from ..services.gemini_service import get_ai_config_status, probe_ai_connection
+from ..services.gemini_service import get_ai_config_status, probe_ai_connection, probe_vertex_ai_connection
 
 privacy_bp = Blueprint("privacy", __name__)
 
@@ -39,6 +39,7 @@ def privacy_status():
     db_health = check_db_health()
     run_probe = request.args.get("probe") in ("1", "true", "yes")
     ai_probe = probe_ai_connection() if run_probe else None
+    vertex_probe = probe_vertex_ai_connection() if run_probe else None
     gcs_probe = probe_gcs_bucket() if run_probe else None
     fb_status = get_firebase_status(probe_firestore=run_probe)
 
@@ -47,7 +48,7 @@ def privacy_status():
         "firestore": fb_status["firestoreStatus"],
         "fcmPush": fb_status["fcmServerPushStatus"],
         "gcpProject": gcp_cfg["gcpStatus"],
-        "vertexAi": ai_probe["status"] if (ai_probe and ai_cfg.get("requestedProvider") == "VERTEX_AI") else ai_cfg.get("vertexConnectionStatus", "NOT CONNECTED"),
+        "vertexAi": vertex_probe["status"] if vertex_probe else ai_cfg.get("vertexConnectionStatus", "NOT CONNECTED"),
         "geminiStudio": ai_probe["status"] if (ai_probe and ai_cfg.get("requestedProvider") != "VERTEX_AI") else ("CONNECTED" if ai_cfg.get("geminiConfigured") and ai_cfg.get("status") == "connected" else ("NOT CONNECTED" if not ai_cfg.get("geminiConfigured") else "SERVICE UNAVAILABLE")),
         "cloudSql": db_health["status"] if db_health.get("dialect") == "postgresql" else ("NOT TESTED" if not gcp_cfg.get("cloudSqlConfigured") else "NOT CONNECTED"),
         "localDb": db_health["status"],
@@ -68,6 +69,7 @@ def privacy_status():
                 "avgLatencyMs": round(token_stats["avg_latency_ms"]) if token_stats else 0,
             },
             "aiConfig": ai_cfg,
+            "vertexProbe": vertex_probe,
             "gcp": gcp_cfg,
             "firebase": fb_status,
             "cloudServices": cloud_services,

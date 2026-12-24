@@ -32,6 +32,11 @@ def _risk_to_priority(risk: str) -> str:
     }.get(risk, "low")
 
 
+def _sort_by_lowest_retention(task: dict) -> tuple:
+    prio_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}.get(task.get("priority"), 2)
+    return (float(task.get("retentionPct", 100.0)), prio_rank, task.get("scheduled_date") or "")
+
+
 def _estimate_revision_minutes(difficulty: str, risk: str) -> int:
     base = 30 if difficulty == "hard" else (15 if difficulty == "easy" else 20)
     return base + 10 if risk == "Critical risk" else base
@@ -158,12 +163,75 @@ def get_planner():
         )
 
         today_str = _today_str()
-        for t in tasks:
-            t["isOverdue"] = bool(t["status"] == "pending" and t["scheduled_date"] < today_str)
+        week_end_str = _add_days(today_str, 7)
 
-        today_tasks = [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] <= today_str]
-        overdue_tasks = [t for t in today_tasks if t["isOverdue"]]
-        upcoming_tasks = [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] > today_str]
+        latest_preds = {
+            r["study_topic_id"]: float(r["blended_retention_pct"])
+            for r in query_all(
+                """SELECT rp.study_topic_id, rp.blended_retention_pct
+                   FROM retention_predictions rp
+                   INNER JOIN (
+                     SELECT study_topic_id, MAX(created_at) as max_dt
+                     FROM retention_predictions WHERE user_id = ? GROUP BY study_topic_id
+                   ) l ON l.study_topic_id = rp.study_topic_id AND l.max_dt = rp.created_at
+                   WHERE rp.user_id = ?""",
+                (g.user["id"], g.user["id"]),
+            )
+        }
+        topics_by_id = {
+            st["id"]: st
+            for st in query_all(
+                "SELECT id, title, confidence_level, latest_recall_pct FROM study_topics WHERE user_id = ?",
+                (g.user["id"],),
+            )
+        }
+
+        today_dt = datetime.fromisoformat(today_str).date()
+        for t in tasks:
+            raw_title = str(t.get("title") or "")
+            t["topicTitle"] = raw_title[8:].strip() if raw_title.startswith("Revise:") else raw_title
+            t_id = t.get("study_topic_id")
+            st_meta = topics_by_id.get(t_id) if t_id else None
+            if t_id and t_id in latest_preds:
+                ret_val = latest_preds[t_id]
+            elif t.get("retention_at_schedule") is not None:
+                ret_val = float(t["retention_at_schedule"])
+            elif st_meta and st_meta.get("latest_recall_pct") is not None:
+                ret_val = float(st_meta["latest_recall_pct"])
+            elif st_meta:
+                ret_val = float((st_meta.get("confidence_level") or 3) * 18)
+            else:
+                ret_val = 50.0
+            t["retentionPct"] = round(max(0.0, min(100.0, ret_val)))
+            t["isOverdue"] = bool(t["status"] == "pending" and t["scheduled_date"] < today_str)
+            if t["isOverdue"]:
+                try:
+                    t["daysOverdue"] = max(1, (today_dt - datetime.fromisoformat(t["scheduled_date"]).date()).days)
+                except Exception:
+                    t["daysOverdue"] = 1
+            else:
+                t["daysOverdue"] = 0
+
+        due_today_tasks = sorted(
+            [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] == today_str],
+            key=_sort_by_lowest_retention,
+        )
+        overdue_tasks = sorted(
+            [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] < today_str],
+            key=_sort_by_lowest_retention,
+        )
+        this_week_tasks = sorted(
+            [t for t in tasks if t["status"] == "pending" and today_str <= t["scheduled_date"] <= week_end_str],
+            key=_sort_by_lowest_retention,
+        )
+        today_tasks = sorted(
+            [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] <= today_str],
+            key=_sort_by_lowest_retention,
+        )
+        upcoming_tasks = sorted(
+            [t for t in tasks if t["status"] == "pending" and t["scheduled_date"] > today_str],
+            key=_sort_by_lowest_retention,
+        )
         completed_history = [t for t in tasks if t["status"] == "completed"][:25]
 
         weekly_calendar = []
@@ -206,6 +274,9 @@ def get_planner():
             {
                 "dailyLimitMinutes": (user.get("daily_time_minutes") if user else None) or 45,
                 "preferredStudyTime": (user.get("preferred_study_time") if user else None) or "19:00",
+                "dueTodayTasks": due_today_tasks,
+                "thisWeekTasks": this_week_tasks,
+                "overdueTasks": overdue_tasks,
                 "todayTasks": today_tasks,
                 "overdueCount": len(overdue_tasks),
                 "upcomingTasks": upcoming_tasks,
@@ -276,6 +347,10 @@ def complete_task(task_id: str):
         (now_str, recall_pct, task["id"]),
     )
 
+    next_scheduled_date = None
+    next_interval_days = None
+    updated_retention_pct = round(max(10.0, min(99.0, recall_pct)))
+
     if task.get("study_topic_id"):
         topic = query_one("SELECT * FROM study_topics WHERE id = ?", (task["study_topic_id"],))
         if topic:
@@ -291,6 +366,8 @@ def complete_task(task_id: str):
                 reason_txt = f"SM-2 adaptive cycle (+{next_interval} days after confidence {confidence}/5)"
 
             next_date = _add_days(_today_str(), next_interval)
+            next_scheduled_date = next_date
+            next_interval_days = next_interval
             baseline_r = topic.get("baseline_recall_pct") if topic.get("baseline_recall_pct") is not None else recall_pct
 
             execute_sql(
@@ -332,9 +409,41 @@ def complete_task(task_id: str):
                        WHERE user_id = ? AND study_topic_id = ?""",
                     (baseline_r, recall_pct, recall_pct, baseline_r, g.user["id"], topic["id"]),
                 )
+
+            # Recompute and persist updated ML + Ebbinghaus retention score right after revision
+            try:
+                built = build_topic_features_for_user(g.user["id"])
+                target_rows = [r for r in built["featureRows"] if r["study_topic_id"] == topic["id"]]
+                if target_rows:
+                    thresholds = get_user_thresholds(g.user["id"])
+                    ml_res = predict_retention(target_rows, built["historicalObservations"], thresholds=thresholds)
+                    pred_row = (ml_res.get("predictions") or [None])[0]
+                    if pred_row:
+                        updated_retention_pct = round(float(pred_row.get("blended_retention_pct", updated_retention_pct)), 1)
+                        execute_sql(
+                            """INSERT INTO retention_predictions
+                               (id, user_id, study_topic_id, topic_title, baseline_retention_pct, ml_retention_pct, blended_retention_pct, risk_category, recommended_revision_date, reasons_json, model_version)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                new_id(),
+                                g.user["id"],
+                                topic["id"],
+                                pred_row.get("title") or topic["title"],
+                                float(pred_row.get("baseline_retention_pct", updated_retention_pct)),
+                                float(pred_row.get("ml_retention_pct", updated_retention_pct)),
+                                float(updated_retention_pct),
+                                pred_row.get("risk_category") or ("Low risk" if updated_retention_pct >= 75 else "Medium risk"),
+                                next_date,
+                                json.dumps(pred_row.get("reasons") or [reason_txt]),
+                                str((ml_res.get("modelMetrics") or {}).get("version") or "ebbinghaus-sm2"),
+                            ),
+                        )
+            except Exception:
+                updated_retention_pct = round(max(15.0, min(98.0, (confidence * 14.0) + (recall_pct * 0.25))), 1)
+
             execute_sql(
-                """INSERT INTO revision_tasks (id, user_id, study_topic_id, title, subject_name, scheduled_date, estimated_minutes, priority, status, interval_days, ease_factor, reason, strategy_type)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
+                """INSERT INTO revision_tasks (id, user_id, study_topic_id, title, subject_name, scheduled_date, estimated_minutes, priority, status, interval_days, ease_factor, retention_at_schedule, reason, strategy_type)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
                 (
                     new_id(),
                     g.user["id"],
@@ -346,13 +455,23 @@ def complete_task(task_id: str):
                     "high" if confidence <= 2 else "low",
                     next_interval,
                     round(new_ease, 2),
+                    updated_retention_pct,
                     reason_txt,
                     strategy,
                 ),
             )
 
     execute_sql("UPDATE users SET xp = xp + 20 WHERE id = ?", (g.user["id"],))
-    return jsonify({"ok": True, "xpEarned": 20, "recallScorePct": recall_pct})
+    return jsonify(
+        {
+            "ok": True,
+            "xpEarned": 20,
+            "recallScorePct": recall_pct,
+            "updatedRetentionPct": updated_retention_pct,
+            "nextScheduledDate": next_scheduled_date,
+            "nextIntervalDays": next_interval_days,
+        }
+    )
 
 
 @planner_bp.post("/tasks/<task_id>/reschedule")

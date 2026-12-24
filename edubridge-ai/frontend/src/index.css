@@ -99,8 +99,8 @@ body.light-theme .bg-\[\#0c101d\]\/60,
 body.light-theme .bg-\[\#0c101d\]\/80,
 body.light-theme .bg-\[\#080B14\]\/40,
 body.light-theme .bg-\[\#080B14\]\/60,
-body.light-theme .bg-slate-900,
-body.light-theme [class*="bg-slate-900"] {
+body.light-theme .bg-slate-900:not(.preserve-dark),
+body.light-theme [class*="bg-slate-900"]:not(.preserve-dark) {
   background-color: #F1F5F9 !important;
 }
 
@@ -122,13 +122,34 @@ body.light-theme .text-ink { color: #0F172A !important; }
 body.light-theme .text-ink-muted { color: #475569 !important; }
 body.light-theme .text-ink-faint { color: #64748B !important; }
 
-body.light-theme .text-white,
-html.light .text-white,
-body.light-theme .text-slate-100,
-html.light .text-slate-100,
-body.light-theme .text-slate-200,
-html.light .text-slate-200 {
+body.light-theme .text-white:not(.preserve-white),
+html.light .text-white:not(.preserve-white),
+body.light-theme .text-slate-100:not(.preserve-white),
+html.light .text-slate-100:not(.preserve-white),
+body.light-theme .text-slate-200:not(.preserve-white),
+html.light .text-slate-200:not(.preserve-white) {
   color: #0F172A !important;
+}
+
+body.light-theme .auth-brand-panel .text-white,
+html.light .auth-brand-panel .text-white,
+body.light-theme [class*="bg-violet-6"].text-white,
+body.light-theme [class*="bg-indigo-6"].text-white,
+body.light-theme [class*="from-violet-6"].text-white,
+body.light-theme [class*="bg-slate-9"].text-white,
+body.light-theme [class*="bg-emerald-6"].text-white,
+body.light-theme [class*="bg-rose-6"].text-white,
+body.light-theme [class*="bg-gradient-to-r"].text-white,
+body.light-theme [class*="bg-gradient-to-tr"].text-white {
+  color: #FFFFFF !important;
+}
+
+/* Split-screen Login brand grid texture */
+.bg-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
 }
 
 body.light-theme .text-slate-300,
@@ -151,8 +172,33 @@ html.light .text-slate-600 {
   color: #94A3B8 !important;
 }
 
+body.light-theme .auth-brand-panel,
+html.light .auth-brand-panel {
+  background: linear-gradient(135deg, #1e1b4b 0%, #172554 52%, #020617 100%) !important;
+  color: #FFFFFF !important;
+  border-right: none !important;
+}
+body.light-theme .auth-brand-panel p,
+body.light-theme .auth-brand-panel h1,
+body.light-theme .auth-brand-panel h3,
+body.light-theme .auth-brand-panel span:not(.bg-clip-text),
+html.light .auth-brand-panel p,
+html.light .auth-brand-panel h1,
+html.light .auth-brand-panel h3,
+html.light .auth-brand-panel span:not(.bg-clip-text) {
+  color: #E0E7FF !important;
+}
+body.light-theme .auth-brand-panel h1,
+body.light-theme .auth-brand-panel h3,
+body.light-theme .auth-brand-panel .preserve-white,
+html.light .auth-brand-panel h1,
+html.light .auth-brand-panel h3,
+html.light .auth-brand-panel .preserve-white {
+  color: #FFFFFF !important;
+}
+
 /* ─── Sidebar Light ──────────────────────────────────────────────────────────── */
-body.light-theme aside {
+body.light-theme aside:not(.auth-brand-panel) {
   background: #FFFFFF !important;
   border-right-color: #E2E8F0 !important;
 }
@@ -164,9 +210,14 @@ body.light-theme aside nav a:hover {
   color: #7C3AED !important;
 }
 body.light-theme aside nav a.active {
-  background-color: #EDE9FE !important;
-  color: #6D28D9 !important;
-  border-color: #DDD6FE !important;
+  background: linear-gradient(90deg, #7C3AED 0%, #6366F1 100%) !important;
+  color: #FFFFFF !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 16px -4px rgba(109, 40, 217, 0.35) !important;
+}
+body.light-theme aside nav a.active svg,
+body.light-theme aside nav a.active span {
+  color: #FFFFFF !important;
 }
 
 /* ─── TopBar Light ───────────────────────────────────────────────────────────── */

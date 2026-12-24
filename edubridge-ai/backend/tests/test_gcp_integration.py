@@ -298,3 +298,28 @@ def test_environment_jwt_cors_and_oauth_redirect_validation(monkeypatch, app_cli
     assert oauth_redir.status_code == 302
     assert "redirect_uri=http%3A%2F%2Flocalhost%3A4000%2Fapi%2Fauth%2Fgoogle%2Fcallback" in oauth_redir.headers.get("Location", "")
 
+
+def test_probe_vertex_ai_connection_honest_states(monkeypatch):
+    # 1. Missing GCP project -> CONFIGURATION MISSING
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+    res_missing = gemini_service.probe_vertex_ai_connection()
+    assert res_missing["connected"] is False and res_missing["status"] == "CONFIGURATION MISSING"
+
+    # 2. Project set without ADC -> NOT CONNECTED
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "edu-bridge-ai-180e3")
+    with patch("google.auth.default", side_effect=RuntimeError("Could not automatically determine credentials")):
+        res_no_adc = gemini_service.probe_vertex_ai_connection()
+        assert res_no_adc["connected"] is False and res_no_adc["status"] == "NOT CONNECTED"
+
+    # 3. Valid ADC & Vertex client -> CONNECTED
+    fake_client = MagicMock()
+    fake_client.models.count_tokens.return_value = SimpleNamespace(total_tokens=2)
+    with (
+        patch("google.auth.default", return_value=(object(), "edu-bridge-ai-180e3")),
+        patch.object(gemini_service.genai, "Client", return_value=fake_client),
+    ):
+        res_ok = gemini_service.probe_vertex_ai_connection()
+        assert res_ok["connected"] is True and res_ok["status"] == "CONNECTED"
+        assert res_ok["project"] == "edu-bridge-ai-180e3"
+

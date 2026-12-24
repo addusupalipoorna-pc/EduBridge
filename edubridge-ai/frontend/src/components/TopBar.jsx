@@ -9,14 +9,13 @@ const SEARCH_INDEX = [
   { type: "Core", title: "Dashboard", path: "/dashboard", subtitle: "KPI overview, active topics, recommendations", keywords: "home overview summary kpi progress" },
   { type: "Core", title: "Study Tracker", path: "/tracker", subtitle: "Subjects, chapters, study sessions & confidence", keywords: "subjects topics chapters sessions log notes" },
   { type: "AI Suite", title: "Retention Predictor", path: "/retention", subtitle: "ML forgetting risk, 5-model benchmark & XAI", keywords: "ebbinghaus lstm random forest gradient boosting risk curve" },
-  { type: "AI Suite", title: "Revision Planner", path: "/planner", subtitle: "Daily/weekly/monthly schedule & smart rescheduling", keywords: "sm-2 calendar overdue spaced repetition" },
-  { type: "AI Suite", title: "Delayed Recall", path: "/recall", subtitle: "Day 1/3/7/14/30 recall validation & A/B testing", keywords: "memory test effectiveness ab strategy delta" },
-  { type: "AI Suite", title: "Learning Gaps", path: "/gaps", subtitle: "Strong/weak/critical gap detection & roadmap", keywords: "weak topics prerequisite remediation" },
-  { type: "AI Suite", title: "Quiz Studio", path: "/quizzes", subtitle: "Topic MCQs, scenario, short-answer & adaptive eval", keywords: "quiz assessment test questions" },
-  { type: "AI Suite", title: "PDF/RAG Lab", path: "/pdf-lab", subtitle: "Multi-format document reader, flashcards & Q&A", keywords: "pdf docx pptx rag citations summary" },
-  { type: "Analytics", title: "Analytics", path: "/analytics", subtitle: "Trends, subject mastery, knowledge graph & CSV", keywords: "charts export weekly report" },
-  { type: "Assistant", title: "AI Tutor", path: "/tutor", subtitle: "Multilingual & voice-enabled Socratic mentor", keywords: "chat assistant tutor help" },
-  { type: "Governance", title: "Privacy and AI Ethics", path: "/privacy", subtitle: "Consent controls, data export/delete, GCP & audit log", keywords: "consent gdpr ethics transparency security" },
+  { type: "AI Suite", title: "Revision Planner", path: "/planner", subtitle: "Today, This Week & Overdue spaced revisions", keywords: "sm-2 calendar overdue spaced repetition reschedule" },
+  { type: "AI Suite", title: "Quiz Studio", path: "/quizzes", subtitle: "Topic MCQs, scenario, short-answer & diagnostic eval", keywords: "quiz assessment test questions diagnostic" },
+  { type: "Analytics", title: "Analytics & Learning Gaps", path: "/analytics", subtitle: "Trends, knowledge graph, weak topics & prerequisite gaps", keywords: "charts export weekly report learning gaps roadmap" },
+  { type: "Curriculum", title: "Courses & Roadmaps", path: "/courses", subtitle: "Course catalog & domain learning roadmaps", keywords: "courses roadmaps syllabus youtube tracks" },
+  { type: "Labs", title: "Code Lab", path: "/codelab", subtitle: "Interactive code editor, test cases & terminal", keywords: "coding python javascript compiler sandbox" },
+  { type: "Labs", title: "PDF & Document Lab", path: "/pdf-lab", subtitle: "Multi-format document reader, RAG Q&A & flashcards", keywords: "pdf docx pptx csv rag citations flashcards summary" },
+  { type: "Assistant", title: "AI Tutor", path: "/tutor", subtitle: "Multilingual Socratic AI tutor & guided explanations", keywords: "chat assistant tutor help socratic" },
 ];
 
 export default function TopBar({ title = "Dashboard", onOpenProfile }) {
@@ -97,7 +96,7 @@ export default function TopBar({ title = "Dashboard", onOpenProfile }) {
 
   return (
     <header
-      className={`h-16 shrink-0 border-b backdrop-blur-xl flex items-center gap-3 px-4 md:px-6 transition-colors duration-300 relative z-30 ${
+      className={`h-16 shrink-0 sticky top-0 border-b backdrop-blur-xl flex items-center gap-3 px-4 md:px-6 transition-colors duration-300 relative z-30 ${
         isLight ? "border-slate-200 bg-white/85" : "border-slate-800 bg-[#080B14]/80"
       }`}
     >
@@ -151,7 +150,7 @@ export default function TopBar({ title = "Dashboard", onOpenProfile }) {
                 setIsOpen(false);
               }
             }}
-            placeholder="Search tracker, retention AI, delayed recall, quizzes, privacy…"
+            placeholder="Search tracker, retention AI, quizzes, PDFs, code lab…"
             aria-label="Global search"
             className={`w-full border rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-violet-500 focus:border-violet-500 transition-all ${
               isLight
@@ -215,7 +214,7 @@ export default function TopBar({ title = "Dashboard", onOpenProfile }) {
         {/* Live AI & ML Provider Status Indicator */}
         {sysStatus?.aiConfig && (
           <div
-            title={`${sysStatus.aiConfig.statusLabel} | ML: ${sysStatus.mlService}`}
+            title={sysStatus.aiConfig.status === "connected" ? "Adaptive AI Engine Ready" : "Local Adaptive Mode"}
             className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono ${
               sysStatus.aiConfig.status === "connected"
                 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
@@ -235,11 +234,11 @@ export default function TopBar({ title = "Dashboard", onOpenProfile }) {
             />
             <span>
               {sysStatus.aiConfig.status === "connected"
-                ? "Gemini Ready"
+                ? "AI Ready"
                 : sysStatus.aiConfig.status === "quota_exceeded"
-                ? "Quota Fallback"
+                ? "AI Busy (Local)"
                 : sysStatus.aiConfig.status === "unavailable"
-                ? "Gemini Offline"
+                ? "AI Local Mode"
                 : "Local AI & ML"}
             </span>
           </div>

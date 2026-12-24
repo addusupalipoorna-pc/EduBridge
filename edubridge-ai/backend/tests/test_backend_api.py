@@ -115,14 +115,23 @@ def test_end_to_end_adaptive_retention_workflow(client):
     assert ab.get_json()["abTesting"]["totalMeasured"] == 1
     assert "NOT statistically significant" in ab.get_json()["abTesting"]["statisticalLimitation"]
 
-    # 6. Revision Planner (Monthly & Weekly Calendar + Completion + Smart Reschedule)
+    # 6. Revision Planner (Today / This Week / Overdue, Lowest Retention First, Completion -> Spaced Repetition)
     plan = client.get("/api/planner/", headers=headers)
     assert plan.status_code == 200
-    assert len(plan.get_json()["monthlyCalendar"]) == 30
-    if plan.get_json()["todayTasks"]:
-        tid = plan.get_json()["todayTasks"][0]["id"]
+    plan_json = plan.get_json()
+    assert len(plan_json["monthlyCalendar"]) == 30
+    assert "dueTodayTasks" in plan_json and "thisWeekTasks" in plan_json and "overdueTasks" in plan_json
+    all_pending = plan_json["todayTasks"] + plan_json["upcomingTasks"]
+    assert all("retentionPct" in t for t in all_pending)
+    if plan_json["todayTasks"]:
+        rets = [t["retentionPct"] for t in plan_json["todayTasks"]]
+        assert rets == sorted(rets)
+        tid = plan_json["todayTasks"][0]["id"]
         comp = client.post(f"/api/planner/tasks/{tid}/complete", json={"confidenceLevel": 5, "recallScorePct": 90}, headers=headers)
         assert comp.status_code == 200
+        c_json = comp.get_json()
+        assert c_json["updatedRetentionPct"] >= 0
+        assert c_json["nextScheduledDate"] is not None
 
     # 7. Quiz Studio (scenario & conceptual formats + studyTopicId link + human review)
     qgen = client.post(

@@ -77,7 +77,7 @@ def predict_retention(
                 "thresholds": th,
                 "force_retrain": force_retrain,
             },
-            timeout=12,
+            timeout=25,
         )
         if resp.ok:
             data = resp.json()
@@ -165,7 +165,7 @@ def fetch_forgetting_curve(topic: dict[str, Any], horizon_days: int = 14) -> dic
             f"{ML_SERVICE_URL}/retention/curve",
             headers=_ml_auth_headers(),
             json={"topic": topic, "horizon_days": horizon_days},
-            timeout=3.5,
+            timeout=8,
         )
         if resp.ok:
             return resp.json()

@@ -19,6 +19,7 @@ const mockUpdateUser = vi.fn();
 const mockLogout = vi.fn();
 const mockGithubFirebaseLogin = vi.fn();
 const mockGoogleFirebaseLogin = vi.fn();
+const mockLinkPendingGithubWithGoogle = vi.fn();
 const mockLogin = vi.fn();
 const mockSignup = vi.fn();
 const mockResetPassword = vi.fn();
@@ -41,6 +42,7 @@ const mockAuthValue = {
   signup: mockSignup,
   googleFirebaseLogin: mockGoogleFirebaseLogin,
   githubFirebaseLogin: mockGithubFirebaseLogin,
+  linkPendingGithubWithGoogle: mockLinkPendingGithubWithGoogle,
   resetPassword: mockResetPassword,
   updateUser: mockUpdateUser,
   logout: mockLogout,
@@ -75,9 +77,6 @@ const mockApi = vi.hoisted(() => ({
   completeRevisionTask: vi.fn(),
   smartReschedule: vi.fn(),
   createRevisionTask: vi.fn(),
-  recalls: vi.fn(),
-  startRecall: vi.fn(),
-  submitRecall: vi.fn(),
   abTesting: vi.fn(),
   quizzes: vi.fn(),
   pdfs: vi.fn(),
@@ -89,11 +88,6 @@ const mockApi = vi.hoisted(() => ({
   analyzeStudyGaps: vi.fn(),
   onboarding: vi.fn(),
   me: vi.fn(),
-  privacyStatus: vi.fn(),
-  updateConsent: vi.fn(),
-  cleanupExpiredData: vi.fn(),
-  exportMyData: vi.fn(),
-  deleteMyAccount: vi.fn(),
   projects: vi.fn(),
   toggleProjectMilestone: vi.fn(),
   submitProject: vi.fn(),
@@ -113,14 +107,13 @@ import Dashboard from "../src/pages/Dashboard.jsx";
 import StudyTracker from "../src/pages/StudyTracker.jsx";
 import RetentionPredictor from "../src/pages/RetentionPredictor.jsx";
 import RevisionPlanner from "../src/pages/RevisionPlanner.jsx";
-import DelayedRecallPage from "../src/pages/DelayedRecallPage.jsx";
 import QuizStudio from "../src/pages/QuizStudio.jsx";
-import LearningGapsPage from "../src/pages/LearningGapsPage.jsx";
+import AnalyticsPage from "../src/pages/AnalyticsPage.jsx";
 import ProfileModal from "../src/components/ProfileModal.jsx";
-import PrivacyTransparencyPage from "../src/pages/PrivacyTransparencyPage.jsx";
 import TopBar from "../src/components/TopBar.jsx";
 import Projects from "../src/pages/Projects.jsx";
 import AuthPage from "../src/pages/Login.jsx";
+import Landing from "../src/pages/Landing.jsx";
 
 function renderWithProviders(ui, initialEntries = ["/"]) {
   return render(
@@ -194,12 +187,14 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
       skillMastery: [{ subject: "Operating Systems", score: 78 }],
       learningGaps: [],
       recommendations: [],
+      user: { id: "u1", name: "Test Learner", xp: 435, streak: 4 },
       aiConfig: { statusLabel: "Local Fallback" },
     };
     mockApi.dashboard.mockResolvedValue(dashWithTopic);
 
     const { unmount } = renderWithProviders(<Dashboard />);
     expect(await screen.findByText(/Banker's Algorithm/i)).toBeInTheDocument();
+    expect(mockUpdateUser).toHaveBeenCalledWith(expect.objectContaining({ xp: 435, streak: 4 }));
     unmount();
 
     mockApi.dashboard.mockResolvedValue({
@@ -298,62 +293,83 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
     expect(screen.getByText(/Notes NLP Cues/i)).toBeInTheDocument();
   });
 
-  it("4. RevisionPlanner renders tasks and completes a revision", async () => {
-    mockApi.planner.mockResolvedValue({
-      todayTasks: [
+  it("4. RevisionPlanner shows Today/This Week/Overdue tabs sorted by lowest retention, Start/Mark Done/Reschedule, and empty-state diagnostic CTA", async () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const plannerPayload = {
+      dueTodayTasks: [
+        {
+          id: "task2",
+          topicTitle: "Page Replacement",
+          title: "Revise: Page Replacement",
+          subject_name: "Operating Systems",
+          scheduled_date: todayStr,
+          estimated_minutes: 20,
+          priority: "medium",
+          retentionPct: 68,
+          status: "pending",
+        },
         {
           id: "task1",
-          title: "Review Deadlocks",
+          topicTitle: "Deadlocks",
+          title: "Revise: Deadlocks",
           subject_name: "Operating Systems",
-          scheduled_date: "2026-12-22",
+          scheduled_date: todayStr,
           estimated_minutes: 25,
-          priority: "high",
+          priority: "critical",
+          retentionPct: 32,
           status: "pending",
           reason: "High decay risk",
         },
       ],
+      thisWeekTasks: [],
       overdueTasks: [],
+      todayTasks: [],
       overdueCount: 0,
       upcomingTasks: [],
       completedHistory: [],
-      aiRecommendations: [],
-      weeklyCalendar: [
-        { date: "2026-12-22", dayLabel: "Tue", plannedMinutes: 25, pendingCount: 1, completedCount: 0, tasks: [] },
-      ],
-      monthlyCalendar: [],
       dailyLimitMinutes: 45,
-      geminiAdvice: "Focus on core deadlock conditions first.",
-      aiConfig: { status: "fallback" },
+    };
+    mockApi.planner.mockResolvedValueOnce(plannerPayload).mockResolvedValueOnce(plannerPayload);
+    mockApi.completeRevisionTask.mockResolvedValue({
+      xpEarned: 20,
+      updatedRetentionPct: 78,
+      nextScheduledDate: "2026-12-28",
     });
-    mockApi.completeRevisionTask.mockResolvedValue({ xpEarned: 25 });
 
+    const { unmount } = renderWithProviders(<RevisionPlanner />);
+    expect(await screen.findByText("Deadlocks")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Today/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /This Week/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Overdue/i })).toBeInTheDocument();
+
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings.indexOf("Deadlocks")).toBeLessThan(headings.indexOf("Page Replacement"));
+
+    expect(screen.getAllByRole("button", { name: /Start Revision/i }).length).toBe(2);
+    expect(screen.getAllByRole("button", { name: /Reschedule/i }).length).toBe(2);
+
+    const markDoneButtons = screen.getAllByRole("button", { name: /Mark Done/i });
+    fireEvent.click(markDoneButtons[0]);
+    await waitFor(() => expect(mockApi.completeRevisionTask).toHaveBeenCalledWith("task1", 4, 80));
+    unmount();
+
+    mockApi.planner.mockResolvedValueOnce({
+      dueTodayTasks: [],
+      thisWeekTasks: [],
+      overdueTasks: [],
+      todayTasks: [],
+      overdueCount: 0,
+      upcomingTasks: [],
+      completedHistory: [],
+      dailyLimitMinutes: 45,
+    });
     renderWithProviders(<RevisionPlanner />);
-    expect(await screen.findByText("Review Deadlocks")).toBeInTheDocument();
-    const completeBtn = screen.getByRole("button", { name: /Recall Good/i });
-    fireEvent.click(completeBtn);
-    await waitFor(() => expect(mockApi.completeRevisionTask).toHaveBeenCalledWith("task1", 5, 100));
+    const diagBtn = await screen.findByRole("button", { name: /Take a Diagnostic Quiz/i });
+    fireEvent.click(diagBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/quizzes?purpose=diagnostic");
   });
 
-  it("5. DelayedRecallPage displays schedules and A/B statistical limitation", async () => {
-    mockApi.recalls.mockResolvedValue({
-      assessments: [
-        { id: "r1", topic_title: "Mutex", subject_name: "OS", interval_day: 1, scheduled_date: "2026-12-23", status: "pending" },
-      ],
-      learningEffectiveness: { avgBaselineRecallPct: 60, avgLatestRecallPct: 82, avgImprovementPct: 22, limitationNotice: "Insufficient samples." },
-      abTesting: {
-        totalMeasured: 2,
-        fixed_interval: { count: 1, meanRecallPct: 65, meanDeltaPct: 5 },
-        adaptive_spaced: { count: 1, meanRecallPct: 80, meanDeltaPct: 20 },
-        statisticalLimitation: "NOT statistically significant (sample size n < 30).",
-      },
-    });
-
-    renderWithProviders(<DelayedRecallPage />);
-    expect(await screen.findByText(/Mutex \(OS\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/NOT statistically significant/i)).toBeInTheDocument();
-  });
-
-  it("6. QuizStudio generates quiz and submits short answer showing semantic rubric grading", async () => {
+  it("5. QuizStudio generates quiz and submits short answer showing semantic rubric grading", async () => {
     mockApi.quizzes.mockResolvedValue({ quizzes: [], attempts: [], aiConfig: { status: "fallback", statusLabel: "Local Fallback" } });
     mockApi.tracker.mockResolvedValue({ subjects: [], topics: [] });
     mockApi.pdfs.mockResolvedValue({ documents: [] });
@@ -415,7 +431,9 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
     expect(screen.getByText(/Clear conceptual explanation/i)).toBeInTheDocument();
   });
 
-  it("7. LearningGapsPage displays gap tiers and personalized roadmap", async () => {
+  it("7. Merged AnalyticsPage renders Learning Gaps tab tiers and personalized roadmap", async () => {
+    mockApi.analytics = vi.fn().mockResolvedValue({ subjects: [], subjectPerformance: [], monthlyProgress: [], knowledgeGraph: { nodes: [], edges: [] }, weakTopics: [] });
+    mockApi.abTesting.mockResolvedValue({ abTesting: { strategies: {} }, learningEffectiveness: {} });
     mockApi.studyGaps.mockResolvedValue({
       summary: { strong: 1, average: 0, weak: 1, critical: 0 },
       roadmap: "Focus 20m daily on Deadlocks before Concurrency.",
@@ -433,12 +451,12 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
           revision_count: 1,
           weak_concepts: ["Banker Algorithm"],
           prerequisite_gaps: ["Review Mutex basics"],
-          recommended_actions: ["Schedule Day 1 recall"],
+          suggested_actions: ["Schedule spaced revision"],
         },
       ],
     });
 
-    renderWithProviders(<LearningGapsPage />);
+    renderWithProviders(<AnalyticsPage />, ["/analytics?tab=gaps"]);
     expect(await screen.findByText("Deadlocks")).toBeInTheDocument();
     expect(screen.getByText(/Focus 20m daily on Deadlocks/i)).toBeInTheDocument();
   });
@@ -467,32 +485,15 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
     );
   });
 
-  it("9. PrivacyTransparencyPage displays consent switches, retention cleanup & GCP status", async () => {
-    mockApi.privacyStatus.mockResolvedValue({
-      consent: { data_collection_consent: true, ai_analytics_consent: true, ab_testing_consent: true, retention_policy_days: 365 },
-      disclaimers: ["Retention estimates are statistical estimates, not clinical diagnoses."],
-      aiConfig: { statusLabel: "Local Fallback" },
-      gcp: { connected: false, gcpStatus: "NOT CONNECTED" },
-      auditLogs: [],
-    });
-    mockApi.cleanupExpiredData.mockResolvedValue({ ok: true, deleted: { retention_predictions: 0 } });
-
-    renderWithProviders(<PrivacyTransparencyPage />);
-    expect(await screen.findByText("NOT CONNECTED")).toBeInTheDocument();
-    const cleanupBtn = screen.getByRole("button", { name: /Run Expiry Cleanup/i });
-    fireEvent.click(cleanupBtn);
-    await waitFor(() => expect(mockApi.cleanupExpiredData).toHaveBeenCalled());
-  });
-
-  it("10. TopBar searches all new routes and supports keyboard navigation", async () => {
+  it("8. TopBar searches active routes including Code Lab and supports keyboard navigation", async () => {
     renderWithProviders(<TopBar title="Dashboard" onOpenProfile={vi.fn()} />);
     const searchInput = screen.getByPlaceholderText(/Search tracker, retention AI/i);
     fireEvent.focus(searchInput);
-    fireEvent.change(searchInput, { target: { value: "Privacy" } });
+    fireEvent.change(searchInput, { target: { value: "Code Lab" } });
 
-    expect(await screen.findByText(/Privacy and AI Ethics/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Interactive code editor, test cases/i)).toBeInTheDocument();
     fireEvent.keyDown(searchInput, { key: "Enter" });
-    expect(mockNavigate).toHaveBeenCalledWith("/privacy");
+    expect(mockNavigate).toHaveBeenCalledWith("/codelab");
 
     fireEvent.change(searchInput, { target: { value: "zzzz-no-match-999" } });
     expect(await screen.findByText(/No matching pages found/i)).toBeInTheDocument();
@@ -527,25 +528,40 @@ describe("EduBridge AI Frontend Component Suite (T6)", () => {
       const { unmount } = renderWithProviders(<AuthPage initialMode="login" />, ["/login"]);
       const ghBtn = screen.getByRole("button", { name: /Continue with GitHub/i });
       expect(ghBtn).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Continue with Google OAuth/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Continue with Google$/i })).toBeInTheDocument();
+      expect(screen.queryByText(/Teacher/i)).not.toBeInTheDocument();
 
       fireEvent.click(ghBtn);
       await waitFor(() => expect(mockGithubFirebaseLogin).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/dashboard", { replace: true }));
       unmount();
 
-      // Signup page also renders Continue with GitHub and displays friendly conflict/cancel errors
-      mockGithubFirebaseLogin.mockRejectedValueOnce(
-        new Error("An account already exists with this email using a different sign-in provider (Google or Email/Password). Sign in with that method first.")
+      // Signup page also renders Continue with GitHub and offers conflict-linking recovery
+      const conflictErr = new Error(
+        "An account already exists with this email using a different sign-in provider (Google or Email/Password). Sign in with that method first."
       );
+      conflictErr.code = "auth/account-exists-with-different-credential";
+      conflictErr.conflictEmail = "learner@test.local";
+      mockGithubFirebaseLogin.mockRejectedValueOnce(conflictErr);
+      mockLinkPendingGithubWithGoogle.mockResolvedValueOnce({ id: "gh_linked", role: "student", name: "Linked Octocat" });
       renderWithProviders(<AuthPage initialMode="signup" />, ["/signup"]);
       const ghSignupBtn = screen.getByRole("button", { name: /Continue with GitHub/i });
       fireEvent.click(ghSignupBtn);
       expect(
         await screen.findByText(/already exists with this email using a different sign-in provider/i)
       ).toBeInTheDocument();
+      const linkBtn = await screen.findByRole("button", { name: /Link GitHub with Google/i });
+      fireEvent.click(linkBtn);
+      await waitFor(() => expect(mockLinkPendingGithubWithGoogle).toHaveBeenCalledTimes(1));
     } finally {
       mockAuthValue.user = prevUser;
     }
+  });
+
+  it("11. Landing renders the concise real-world problem and solution copy", () => {
+    renderWithProviders(<Landing />, ["/"]);
+    expect(screen.getByText(/Students learn it once,/i)).toBeInTheDocument();
+    expect(screen.getByText(/Most learning platforms track what students complete, not what they remember\./i)).toBeInTheDocument();
+    expect(screen.getByText(/EduBridge AI estimates what each student is likely to forget, finds weak topics, and tells them what to revise next\./i)).toBeInTheDocument();
   });
 });

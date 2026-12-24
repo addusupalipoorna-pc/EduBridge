@@ -11,6 +11,7 @@ import requests
 from flask import Blueprint, g, jsonify, redirect, request
 
 from ..db import execute_sql, new_id, query_one
+from ..services.streak_service import sync_user_streak
 from ..middleware.auth import JWT_SECRET, require_auth, sign_token
 from ..middleware.security import clamp_int, sanitize_text
 from ..services.firebase_service import verify_firebase_id_token
@@ -148,7 +149,15 @@ def login():
         return jsonify({"error": "Email and password are required."}), 400
 
     user = query_one("SELECT * FROM users WHERE email = ?", (str(email).lower().strip(),))
-    if not user or not _verify_password(str(password), user["password_hash"]):
+    if not user:
+        return jsonify({"error": "Invalid email or password."}), 401
+    if not _verify_password(str(password), user["password_hash"]):
+        if user.get("oauth_provider") in ("google", "github"):
+            return jsonify(
+                {
+                    "error": "Incorrect password, or this account was created with Google/GitHub. Sign in with Google/GitHub or click 'Forgot password?' to set an email password."
+                }
+            ), 401
         return jsonify({"error": "Invalid email or password."}), 401
     return jsonify({"token": sign_token(user), "user": _sanitize_user(user)})
 
@@ -271,9 +280,10 @@ def github_start():
     client_id = os.getenv("GITHUB_CLIENT_ID")
     if not client_id:
         return redirect(f"{FRONTEND_URL}/login?error={quote('GitHub OAuth is not configured on this server.')}")
+    role = "teacher" if request.args.get("role") == "teacher" else "student"
     redirect_uri = quote(f"{BACKEND_URL}/api/auth/github/callback", safe="")
     scope = quote("read:user user:email")
-    signed_state = _issue_oauth_state("student")
+    signed_state = _issue_oauth_state(role)
     return redirect(f"https://github.com/login/oauth/authorize?client_id={client_id}&redirect_uri={redirect_uri}&scope={scope}&state={quote(signed_state)}")
 
 
@@ -285,7 +295,8 @@ def github_callback():
     state = request.args.get("state")
     if error or not code:
         return redirect(f"{FRONTEND_URL}/login?error={quote(error_desc or error or 'GitHub authorization was canceled.')}")
-    if not _consume_oauth_state(state):
+    requested_role = _consume_oauth_state(state)
+    if not requested_role:
         return redirect(f"{FRONTEND_URL}/login?error={quote('Invalid or expired GitHub OAuth state.')}")
 
     try:
@@ -300,18 +311,25 @@ def github_callback():
             },
             timeout=15,
         )
-        token_data = token_res.json()
+        token_data = token_res.json() if token_res.headers.get("content-type", "").startswith("application/json") else {}
         access_token = token_data.get("access_token")
         if not access_token:
-            raise RuntimeError(token_data.get("error_description") or "Failed to obtain GitHub access token")
+            raise RuntimeError(token_data.get("error_description") or token_data.get("error") or "Failed to obtain GitHub access token")
 
         gh_headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "EduBridge-AI-App"}
-        gh_user = requests.get("https://api.github.com/user", headers=gh_headers, timeout=15).json()
+        user_res = requests.get("https://api.github.com/user", headers=gh_headers, timeout=15)
+        gh_user = user_res.json()
+        if not user_res.ok or not gh_user.get("id"):
+            raise RuntimeError(gh_user.get("message") or "Failed to fetch GitHub user profile.")
+
         primary_email = gh_user.get("email")
         if not primary_email:
-            emails = requests.get("https://api.github.com/user/emails", headers=gh_headers, timeout=15).json()
+            emails_res = requests.get("https://api.github.com/user/emails", headers=gh_headers, timeout=15)
+            emails = emails_res.json() if emails_res.ok else []
             if isinstance(emails, list) and emails:
-                found = next((e for e in emails if e.get("primary") and e.get("verified")), emails[0])
+                found = next((e for e in emails if e.get("primary") and e.get("verified")), None) or next(
+                    (e for e in emails if e.get("verified")), emails[0]
+                )
                 primary_email = found.get("email")
         if not primary_email:
             primary_email = f"{gh_user.get('login', 'github')}@users.noreply.github.com"
@@ -321,21 +339,24 @@ def github_callback():
         gh_username = gh_user.get("login")
         oauth_id = str(gh_user["id"])
 
-        user = query_one("SELECT * FROM users WHERE email = ?", (primary_email.lower(),))
+        user = query_one("SELECT * FROM users WHERE oauth_provider = 'github' AND oauth_id = ?", (oauth_id,))
+        if not user:
+            user = query_one("SELECT * FROM users WHERE email = ?", (primary_email.lower().strip(),))
         if not user:
             uid = new_id()
+            safe_role = "teacher" if requested_role == "teacher" else "student"
             execute_sql(
                 """INSERT INTO users (id, name, email, password_hash, role, preferred_language, skill_level, career_goal, xp, streak, oauth_provider, oauth_id, oauth_access_token, avatar_url, github_username)
-                   VALUES (?, ?, ?, ?, 'student', 'en', 'beginner', 'Python Developer', 60, 1, 'github', ?, NULL, ?, ?)""",
-                (uid, display_name, primary_email.lower(), _hash_password(new_id()), oauth_id, avatar_url, gh_username),
+                   VALUES (?, ?, ?, ?, ?, 'en', 'beginner', 'Python Developer', 60, 1, 'github', ?, NULL, ?, ?)""",
+                (uid, display_name, primary_email.lower().strip(), _hash_password(new_id()), safe_role, oauth_id, avatar_url, gh_username),
             )
             user = query_one("SELECT * FROM users WHERE id = ?", (uid,))
         else:
             execute_sql(
                 """UPDATE users
                    SET name = COALESCE(?, name),
-                       oauth_provider = 'github',
-                       oauth_id = ?,
+                       oauth_provider = CASE WHEN oauth_provider = 'local' THEN 'github' ELSE oauth_provider END,
+                       oauth_id = COALESCE(oauth_id, ?),
                        oauth_access_token = NULL,
                        avatar_url = COALESCE(?, avatar_url),
                        github_username = COALESCE(?, github_username)
@@ -346,6 +367,7 @@ def github_callback():
 
         assert user is not None
         ensure_roadmap(user["id"])
+        sync_user_document_to_firestore(user)
         return redirect(f"{FRONTEND_URL}/auth/callback?token={sign_token(user)}&provider=github")
     except Exception as exc:
         print(f"GitHub OAuth Callback Error: {exc}")
@@ -355,6 +377,7 @@ def github_callback():
 @auth_bp.get("/me")
 @require_auth
 def me():
+    sync_user_streak(g.user["id"])
     user = query_one("SELECT * FROM users WHERE id = ?", (g.user["id"],))
     if not user:
         return jsonify({"error": "User not found."}), 404

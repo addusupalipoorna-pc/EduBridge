@@ -84,9 +84,9 @@ export default function LearningWorkspace() {
 
   if (loading) {
     return (
-      <div className="h-screen flex bg-[#080B14]">
+      <div className="h-screen h-[100dvh] overflow-hidden flex bg-[#080B14]">
         <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
           <TopBar title="Loading Topic..." onOpenProfile={() => setProfileModalOpen(true)} />
           <div className="flex-1 flex items-center justify-center">
             <div className="flex items-center gap-3 text-slate-400">
@@ -107,13 +107,13 @@ export default function LearningWorkspace() {
 
   return (
     <div
-      className={`h-screen flex font-sans overflow-hidden transition-colors duration-300 ${
+      className={`h-screen h-[100dvh] flex font-sans overflow-hidden transition-colors duration-300 ${
         isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100 selection:bg-violet-500/30"
       }`}
     >
       <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <TopBar title={topic?.title || "Workspace"} onOpenProfile={() => setProfileModalOpen(true)} />
 
         <div className="flex-1 flex min-h-0 relative">

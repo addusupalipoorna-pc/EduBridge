@@ -130,7 +130,7 @@ def get_ai_config_status() -> dict[str, Any]:
             "vertexAiConfigured": bool(_vertex_client),
             "geminiModel": GEMINI_MODEL,
             "status": "not_configured",
-            "statusLabel": "Local Grounded Fallback (No Active Vertex AI / Gemini Client)",
+            "statusLabel": "Local Adaptive Mode",
             "vertexConnectionStatus": "NOT CONNECTED" if AI_PROVIDER_CONFIG == "VERTEX_AI" else "NOT TESTED",
             "lastError": _runtime_state["lastError"],
             "lastSuccessAt": _runtime_state["lastSuccessAt"],
@@ -146,13 +146,12 @@ def get_ai_config_status() -> dict[str, Any]:
     if _runtime_state["cooldownUntil"] <= now and eff_status in ("quota_exceeded", "unavailable"):
         eff_status = "connected"
 
-    prefix = "Vertex AI" if active_provider == "vertex-ai" else "Google AI Studio"
     labels = {
-        "connected": f"Gemini Ready ({GEMINI_MODEL} · {prefix})",
-        "quota_exceeded": "Gemini Quota Reached — Using Local Grounded Fallback",
-        "unavailable": "Gemini Temporarily Unavailable — Using Local Grounded Fallback",
-        "invalid_api_key": "Invalid AI Credentials — Using Local Grounded Fallback",
-        "not_configured": "Local Grounded Fallback (No Gemini API Key)",
+        "connected": "Adaptive AI Ready",
+        "quota_exceeded": "AI Busy — Local Adaptive Mode",
+        "unavailable": "AI Temporarily Unavailable — Local Mode",
+        "invalid_api_key": "Local Adaptive Mode",
+        "not_configured": "Local Adaptive Mode",
     }
 
     return {
@@ -160,10 +159,18 @@ def get_ai_config_status() -> dict[str, Any]:
         "requestedProvider": AI_PROVIDER_CONFIG,
         "geminiConfigured": bool(_genai_client),
         "vertexAiConfigured": bool(_vertex_client),
+        "vertexProject": gcp.get("projectId"),
+        "vertexLocation": gcp.get("vertexAiLocation"),
+        "vertexModel": (os.getenv("VERTEX_AI_MODEL") or GEMINI_MODEL),
+        "allowStudioFallback": ALLOW_STUDIO_FALLBACK,
         "geminiModel": GEMINI_MODEL,
         "status": eff_status,
         "statusLabel": labels.get(eff_status, labels["connected"]),
-        "vertexConnectionStatus": _runtime_state["lastProbeStatus"] if _vertex_client else ("NOT CONNECTED" if AI_PROVIDER_CONFIG == "VERTEX_AI" else "NOT TESTED"),
+        "vertexConnectionStatus": (
+            _runtime_state["lastProbeStatus"]
+            if _vertex_client
+            else ("CONFIGURATION MISSING" if not gcp.get("projectConfigured") else "NOT CONNECTED")
+        ),
         "lastError": _runtime_state["lastError"],
         "lastSuccessAt": _runtime_state["lastSuccessAt"],
         "localMlEngine": "scikit-learn+lstm",
@@ -172,6 +179,78 @@ def get_ai_config_status() -> dict[str, Any]:
         "gcp": gcp,
         "requiresAnthropic": False,
     }
+
+
+def probe_vertex_ai_connection() -> dict[str, Any]:
+    """
+    Probes Google Cloud Vertex AI connectivity honestly without silently falling back to AI Studio.
+    """
+    gcp = get_gcp_config()
+    if not gcp.get("projectConfigured"):
+        return {
+            "connected": False,
+            "provider": "vertex-ai",
+            "model": os.getenv("VERTEX_AI_MODEL") or GEMINI_MODEL,
+            "location": gcp.get("vertexAiLocation"),
+            "status": "CONFIGURATION MISSING",
+            "detail": "Set GOOGLE_CLOUD_PROJECT and Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS).",
+        }
+    if not gcp.get("connected"):
+        return {
+            "connected": False,
+            "provider": "vertex-ai",
+            "project": gcp.get("projectId"),
+            "location": gcp.get("vertexAiLocation"),
+            "model": os.getenv("VERTEX_AI_MODEL") or GEMINI_MODEL,
+            "status": "NOT CONNECTED",
+            "detail": gcp.get("adcError") or "GCP ADC credentials not available.",
+        }
+
+    client = _vertex_client
+    if client is None:
+        try:
+            client = genai.Client(
+                vertexai=True,
+                project=gcp["projectId"],
+                location=gcp["vertexAiLocation"],
+            )
+        except Exception as exc:
+            return {
+                "connected": False,
+                "provider": "vertex-ai",
+                "project": gcp.get("projectId"),
+                "location": gcp.get("vertexAiLocation"),
+                "model": os.getenv("VERTEX_AI_MODEL") or GEMINI_MODEL,
+                "status": "SERVICE UNAVAILABLE",
+                "detail": str(exc)[:180],
+            }
+
+    t0 = time.time()
+    v_model = (os.getenv("VERTEX_AI_MODEL") or GEMINI_MODEL).strip()
+    try:
+        tok = client.models.count_tokens(model=v_model, contents="vertex healthcheck")
+        return {
+            "connected": True,
+            "provider": "vertex-ai",
+            "project": gcp.get("projectId"),
+            "location": gcp.get("vertexAiLocation"),
+            "model": v_model,
+            "status": "CONNECTED",
+            "latencyMs": round((time.time() - t0) * 1000),
+            "totalTokens": getattr(tok, "total_tokens", None),
+        }
+    except Exception as exc:
+        reason = classify_gemini_error(exc)
+        st = "PERMISSION DENIED" if reason == "invalid_api_key" else "SERVICE UNAVAILABLE"
+        return {
+            "connected": False,
+            "provider": "vertex-ai",
+            "project": gcp.get("projectId"),
+            "location": gcp.get("vertexAiLocation"),
+            "model": v_model,
+            "status": st,
+            "errorCategory": reason,
+        }
 
 
 def probe_ai_connection() -> dict[str, Any]:

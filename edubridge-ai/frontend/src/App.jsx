@@ -8,22 +8,16 @@ import AuthCallback from "./pages/AuthCallback.jsx";
 import Onboarding from "./pages/Onboarding.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Courses from "./pages/Courses.jsx";
-import Practice from "./pages/Practice.jsx";
 import Projects from "./pages/Projects.jsx";
 import LearningWorkspace from "./pages/LearningWorkspace.jsx";
-import TeacherDashboard from "./pages/TeacherDashboard.jsx";
-import Roadmaps from "./pages/Roadmaps.jsx";
 import CodeLabPage from "./pages/CodeLabPage.jsx";
 import AiTutorPage from "./pages/AiTutorPage.jsx";
+import PdfLabPage from "./pages/PdfLabPage.jsx";
 import StudyTracker from "./pages/StudyTracker.jsx";
 import RetentionPredictor from "./pages/RetentionPredictor.jsx";
 import RevisionPlanner from "./pages/RevisionPlanner.jsx";
 import QuizStudio from "./pages/QuizStudio.jsx";
-import PdfLab from "./pages/PdfLab.jsx";
 import AnalyticsPage from "./pages/AnalyticsPage.jsx";
-import DelayedRecallPage from "./pages/DelayedRecallPage.jsx";
-import LearningGapsPage from "./pages/LearningGapsPage.jsx";
-import PrivacyTransparencyPage from "./pages/PrivacyTransparencyPage.jsx";
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -64,20 +58,16 @@ export default function App() {
           <Route path="/tracker" element={<Protected><StudyTracker /></Protected>} />
           <Route path="/retention" element={<Protected><RetentionPredictor /></Protected>} />
           <Route path="/planner" element={<Protected><RevisionPlanner /></Protected>} />
-          <Route path="/recall" element={<Protected><DelayedRecallPage /></Protected>} />
-          <Route path="/gaps" element={<Protected><LearningGapsPage /></Protected>} />
+          <Route path="/gaps" element={<Protected><Navigate to="/analytics?tab=gaps" replace /></Protected>} />
           <Route path="/quizzes" element={<Protected><QuizStudio /></Protected>} />
-          <Route path="/pdf-lab" element={<Protected><PdfLab /></Protected>} />
+          <Route path="/pdf-lab" element={<Protected><PdfLabPage /></Protected>} />
           <Route path="/analytics" element={<Protected><AnalyticsPage /></Protected>} />
-          <Route path="/privacy" element={<Protected><PrivacyTransparencyPage /></Protected>} />
           <Route path="/courses" element={<Protected><Courses /></Protected>} />
-          <Route path="/roadmaps" element={<Protected><Roadmaps /></Protected>} />
-          <Route path="/practice" element={<Protected><Practice /></Protected>} />
+          <Route path="/roadmaps" element={<Protected><Navigate to="/courses?view=roadmaps" replace /></Protected>} />
           <Route path="/projects" element={<Protected><Projects /></Protected>} />
           <Route path="/learn/:topicId" element={<Protected><LearningWorkspace /></Protected>} />
           <Route path="/codelab" element={<Protected><CodeLabPage /></Protected>} />
           <Route path="/tutor" element={<Protected><AiTutorPage /></Protected>} />
-          <Route path="/teacher" element={<Protected><TeacherDashboard /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </motion.div>

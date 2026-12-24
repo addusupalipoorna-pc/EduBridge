@@ -25,7 +25,18 @@ async function request(path, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  const method = String(options.method || "GET").toUpperCase();
+  if (
+    typeof window !== "undefined" &&
+    method !== "GET" &&
+    (data?.xpEarned !== undefined ||
+      /^\/(tracker|planner|quizzes|practice|pdf|projects|topics\/[^/]+\/complete-content)/.test(path))
+  ) {
+    window.dispatchEvent(new CustomEvent("edubridge:refresh-user"));
   }
   return data;
 }
@@ -41,7 +52,12 @@ async function requestForm(path, formData) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Upload failed (${res.status})`);
+    const err = new Error(data.error || `Upload failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("edubridge:refresh-user"));
   }
   return data;
 }
@@ -56,6 +72,7 @@ export const api = {
   googleTokenLogin: (credential, role = "student") =>
     request("/auth/google/token", { method: "POST", body: { credential, role } }),
   googleOAuthUrl: (role = "student") => `${BASE}/auth/google?role=${encodeURIComponent(role)}`,
+  githubOAuthUrl: (role = "student") => `${BASE}/auth/github?role=${encodeURIComponent(role)}`,
   me: () => request("/auth/me"),
   onboarding: (body) => request("/auth/onboarding", { method: "POST", body }),
 
@@ -96,11 +113,7 @@ export const api = {
   updateRetentionThresholds: (body) => request("/retention/thresholds", { method: "PUT", body }),
   retentionCurve: (topicId, days = 14) => request(`/retention/curve/${topicId}?days=${days}`),
 
-  // Delayed Recall, A/B Testing & Learning Effectiveness
-  recalls: () => request("/recall"),
-  scheduleRecall: (topicId, intervals) => request(`/recall/schedule/${topicId}`, { method: "POST", body: { intervals } }),
-  startRecall: (id) => request(`/recall/${id}/start`, { method: "POST" }),
-  submitRecall: (id, body) => request(`/recall/${id}/submit`, { method: "POST", body }),
+  // A/B Testing (used by Analytics)
   abTesting: () => request("/recall/ab-testing"),
 
   // Personalized Revision Planner
@@ -132,23 +145,11 @@ export const api = {
   submitProject: (projectId, githubUrl) =>
     request(`/projects/${projectId}/submit`, { method: "POST", body: { githubUrl } }),
 
-  // Privacy, Consent & Ethical AI Transparency
-  privacyStatus: (probe = false) => request(probe ? "/privacy/status?probe=1" : "/privacy/status"),
-  updateConsent: (body) => request("/privacy/consent", { method: "PUT", body }),
-  cleanupExpiredData: () => request("/privacy/cleanup", { method: "POST" }),
+  // Governance & Human Review (used by Retention AI & Teacher Dashboard)
   adminCleanup: () => request("/privacy/admin/cleanup", { method: "POST" }),
   adminReviews: () => request("/privacy/admin/reviews"),
   adminResolveReview: (id, body) => request(`/privacy/admin/reviews/${id}`, { method: "PATCH", body }),
   submitHumanReview: (body) => request("/privacy/review", { method: "POST", body }),
-  exportMyData: async () => {
-    const token = getToken();
-    const res = await fetch(`${BASE}/privacy/export`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new Error("Data export failed");
-    return res.text();
-  },
-  deleteMyAccount: () => request("/privacy/account", { method: "DELETE", body: { confirm: "DELETE" } }),
 
   // PDF & Multi-Format Document Learning & RAG
   pdfs: () => request("/pdf"),

@@ -110,11 +110,10 @@ function BackgroundFX() {
 
 // ─── Navbar ───────────────────────────────────────────────────────────────────
 const NAV_LINKS = [
-  { label: "Learn",        to: "/login" },
-  { label: "Roadmaps",     to: "/login" },
-  { label: "Practice",     to: "/login" },
-  { label: "Projects",     to: "/login" },
-  { label: "For Teachers", to: "/teacher" },
+  { label: "Learn",     to: "/login" },
+  { label: "Courses",   to: "/login" },
+  { label: "Quizzes",   to: "/login" },
+  { label: "Projects",  to: "/login" },
 ];
 const LANGS = ["EN", "తెలుగు", "हिंदी"];
 
@@ -507,16 +506,20 @@ function CoreInnovation() {
     <section className="relative z-10 max-w-7xl mx-auto px-5 lg:px-8 py-20">
       <Reveal className="text-center mb-14">
         <p className="text-[10px] font-mono text-ink-faint uppercase tracking-widest mb-3">
-          The Real Difference
+          Real-World Problem
         </p>
-        <h2 className="font-display text-3xl sm:text-4xl font-bold text-ink mb-3">
-          Content completed{" "}
-          <span style={{ color: "#F14668" }}>≠</span>{" "}
-          Concept mastered.
+        <h2 className="font-display text-3xl sm:text-4xl font-bold text-ink mb-5">
+          Students learn it once,{" "}
+          <span style={{ color: "#F14668" }}>then forget it.</span>
         </h2>
-        <p className="text-ink-muted max-w-xl mx-auto">
-          EduBridge AI bridges the gap between what students finish and what they actually understand.
-        </p>
+        <div className="max-w-2xl mx-auto space-y-2.5 text-sm sm:text-base leading-relaxed">
+          <p className="text-ink-muted">
+            <strong className="text-ink">Problem:</strong> Most learning platforms track what students complete, not what they remember. Without timely revision, knowledge fades and gaps go unnoticed until exams or interviews.
+          </p>
+          <p className="text-ink-muted">
+            <strong className="text-cyan">Solution:</strong> EduBridge AI estimates what each student is likely to forget, finds weak topics, and tells them what to revise next.
+          </p>
+        </div>
       </Reveal>
 
       <div ref={ref} className="grid lg:grid-cols-2 gap-5">
@@ -1295,7 +1298,6 @@ function Footer() {
         </div>
         <div className="flex items-center gap-6">
           <Link to="/login"   className="text-xs text-ink-faint hover:text-ink-muted transition-colors">Student Login</Link>
-          <Link to="/teacher" className="text-xs text-ink-faint hover:text-ink-muted transition-colors">Teacher Portal</Link>
           <Link to="/signup"  className="text-xs text-ink-faint hover:text-ink-muted transition-colors">Get Started</Link>
         </div>
       </div>
@@ -1331,7 +1333,6 @@ export default function Landing() {
         <CoreInnovation />
         <GroundedAI    />
         <AdaptiveLearning />
-        <TeacherImpact />
         <RoadmapPreview />
         <FinalCTA      />
       </main>

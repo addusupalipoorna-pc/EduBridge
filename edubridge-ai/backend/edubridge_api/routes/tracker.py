@@ -97,12 +97,15 @@ def create_topic():
     if not subject_id or not title:
         return jsonify({"error": "subjectId and title are required."}), 400
 
-    subject = query_one("SELECT id FROM subjects WHERE id = ? AND user_id = ?", (subject_id, g.user["id"]))
+    subject = query_one("SELECT id, name FROM subjects WHERE id = ? AND user_id = ?", (subject_id, g.user["id"]))
     if not subject:
         return jsonify({"error": "Subject not found."}), 404
 
     difficulty = body.get("difficulty") if body.get("difficulty") in ("easy", "medium", "hard") else "medium"
-    confidence = clamp_int(body.get("confidenceLevel"), 1, 5, 3)
+    mark_weak = bool(body.get("markWeak"))
+    confidence = clamp_int(body.get("confidenceLevel"), 1, 5, 1 if mark_weak else 3)
+    if mark_weak and confidence > 2:
+        confidence = 2
     status = body.get("status") if body.get("status") in ("not_started", "learning", "completed", "mastered") else "learning"
     minutes = clamp_int(body.get("studyMinutes"), 0, 600, 30)
     notes = sanitize_text(body.get("notes") or "", 1500)
@@ -124,13 +127,34 @@ def create_topic():
     tid = new_id()
     now_dt = datetime.now(timezone.utc)
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    next_rev = (now_dt + timedelta(days=1 if strategy == "adaptive_spaced" else 3)).date().isoformat()
+    is_weak = mark_weak or confidence <= 2
+    next_rev = (
+        now_dt.date().isoformat()
+        if is_weak
+        else (now_dt + timedelta(days=1 if strategy == "adaptive_spaced" else 3)).date().isoformat()
+    )
 
     execute_sql(
         """INSERT INTO study_topics (id, user_id, subject_id, chapter_id, title, difficulty, confidence_level, status, total_study_minutes, revision_count, initial_learned_at, last_studied_at, next_revision_at, revision_strategy, notes)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)""",
         (tid, g.user["id"], subject_id, chapter_id, title, difficulty, confidence, status, minutes, now_str, now_str, next_rev, strategy, notes),
     )
+
+    if is_weak:
+        execute_sql(
+            """INSERT INTO revision_tasks (id, user_id, study_topic_id, title, subject_name, scheduled_date, estimated_minutes, priority, status, interval_days, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'high', 'pending', 1, ?)""",
+            (
+                new_id(),
+                g.user["id"],
+                tid,
+                f"Recall weak topic: {title}",
+                subject.get("name") or "General",
+                next_rev,
+                max(15, min(60, minutes or 25)),
+                "Marked weak in Study Tracker — queued for pending recall.",
+            ),
+        )
 
     if ab_allowed:
         execute_sql(
@@ -217,6 +241,13 @@ def log_session():
     )
 
     add_rev = 1 if session_type == "revision" else 0
+    next_rev_expr = (
+        (datetime.now(timezone.utc) + timedelta(days=max(1, min(30, 1 + ((topic.get("revision_count") or 0) + 1) * 2))))
+        .date()
+        .isoformat()
+        if session_type == "revision"
+        else topic.get("next_revision_at")
+    )
     execute_sql(
         """UPDATE study_topics
            SET total_study_minutes = total_study_minutes + ?,
@@ -224,11 +255,19 @@ def log_session():
                confidence_level = ?,
                difficulty = ?,
                last_studied_at = ?,
+               next_revision_at = COALESCE(?, next_revision_at),
                notes = CASE WHEN ? != '' THEN ? ELSE notes END,
                updated_at = datetime('now')
            WHERE id = ?""",
-        (duration, add_rev, confidence, difficulty, studied_at, notes, notes, topic["id"]),
+        (duration, add_rev, confidence, difficulty, studied_at, next_rev_expr, notes, notes, topic["id"]),
     )
+    if session_type == "revision":
+        execute_sql(
+            """UPDATE revision_tasks
+               SET status = 'completed', completed_at = ?
+               WHERE study_topic_id = ? AND user_id = ? AND status = 'pending'""",
+            (studied_at, topic["id"], g.user["id"]),
+        )
     execute_sql("UPDATE users SET xp = xp + ? WHERE id = ?", (20 if session_type == "revision" else 15, g.user["id"]))
 
     updated_topic = query_one("SELECT * FROM study_topics WHERE id = ?", (topic["id"],))

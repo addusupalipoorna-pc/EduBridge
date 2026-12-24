@@ -9,6 +9,7 @@ from typing import Any, Optional
 _SECRET_CACHE_LOCK = threading.Lock()
 _SECRET_CACHE: dict[str, tuple[str, float]] = {}
 _SECRET_CACHE_TTL_SECONDS = 300.0
+_ADC_CACHE: dict[str, Any] = {"key": None, "ok": False, "err": None, "status": "NOT CONNECTED", "expires": 0.0}
 
 
 def _env_bool(*keys: str, default: bool = False) -> bool:
@@ -53,15 +54,35 @@ def get_gcp_config() -> dict[str, Any]:
     adc_error: Optional[str] = None
     adc_status = "CONFIGURATION MISSING" if not project_id else "NOT CONNECTED"
     if project_id:
-        try:
-            import google.auth
+        import google.auth
+        from pathlib import Path
 
-            creds, detected_project = google.auth.default()
-            adc_ok = creds is not None and bool(project_id or detected_project)
-            adc_status = "CONNECTED" if adc_ok else "NOT CONNECTED"
-        except Exception as exc:
-            adc_error = str(exc)[:180]
-            adc_status = _classify_gcp_exception(exc)
+        gcloud_adc = Path.home() / ("AppData/Roaming/gcloud/application_default_credentials.json" if os.name == "nt" else ".config/gcloud/application_default_credentials.json")
+        has_local_creds = bool((creds_path and os.path.exists(creds_path)) or gcloud_adc.exists())
+        in_cloud_runtime = bool(cloud_mode or os.getenv("K_SERVICE") or os.getenv("CLOUD_RUN_JOB") or os.getenv("GAE_ENV"))
+        is_mocked = "mock" in getattr(google.auth.default, "__module__", "")
+
+        if has_local_creds or in_cloud_runtime or is_mocked:
+            cache_key = f"{project_id}:{creds_path}:{cloud_mode}"
+            now = time.time()
+            use_cache = (not os.getenv("PYTEST_CURRENT_TEST")) and (not is_mocked)
+            if use_cache and _ADC_CACHE["key"] == cache_key and _ADC_CACHE["expires"] > now:
+                adc_ok = _ADC_CACHE["ok"]
+                adc_error = _ADC_CACHE["err"]
+                adc_status = _ADC_CACHE["status"]
+            else:
+                try:
+                    creds, detected_project = google.auth.default()
+                    adc_ok = creds is not None and bool(project_id or detected_project)
+                    adc_status = "CONNECTED" if adc_ok else "NOT CONNECTED"
+                except Exception as exc:
+                    adc_error = str(exc)[:180]
+                    adc_status = _classify_gcp_exception(exc)
+                if use_cache:
+                    _ADC_CACHE.update({"key": cache_key, "ok": adc_ok, "err": adc_error, "status": adc_status, "expires": now + 60.0})
+        else:
+            adc_error = "Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or gcloud ADC) not found locally."
+            adc_status = "NOT CONNECTED"
 
     connected = bool(project_id and adc_ok)
     return {

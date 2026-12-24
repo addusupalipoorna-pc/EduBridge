@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ..db import execute_sql, query_all, query_one
 from .firebase_service import get_firestore_client
+
+_USER_LINK_LOCK = threading.Lock()
 
 REQUIRED_COLLECTIONS = (
     "users",
@@ -434,37 +437,44 @@ def find_or_link_firebase_user(
 
     clean_uid = firebase_uid.strip()
     clean_email = (email or f"{clean_uid}@firebase.local").lower().strip()
-    user = query_one("SELECT * FROM users WHERE firebase_uid = ?", (clean_uid,))
-    if not user and email:
-        user = query_one("SELECT * FROM users WHERE email = ?", (clean_email,))
+    with _USER_LINK_LOCK:
+        user = query_one("SELECT * FROM users WHERE firebase_uid = ?", (clean_uid,))
+        if not user and email:
+            user = query_one("SELECT * FROM users WHERE email = ?", (clean_email,))
 
-    if user:
-        # Preserve existing server role (never trust client-supplied role for existing users)
-        execute_sql(
-            """UPDATE users
-               SET firebase_uid = ?,
-                   name = COALESCE(?, name),
-                   avatar_url = COALESCE(?, avatar_url),
-                   oauth_provider = CASE WHEN oauth_provider = 'local' THEN ? ELSE oauth_provider END
-               WHERE id = ?""",
-            (clean_uid, display_name or user["name"], avatar_url, provider, user["id"]),
-        )
-        updated = query_one("SELECT * FROM users WHERE id = ?", (user["id"],))
-        assert updated is not None
-        ensure_roadmap(updated["id"])
-        sync_user_document_to_firestore(updated)
-        return updated
+        if user:
+            # Preserve existing server role (never trust client-supplied role for existing users)
+            execute_sql(
+                """UPDATE users
+                   SET firebase_uid = ?,
+                       name = COALESCE(?, name),
+                       avatar_url = COALESCE(?, avatar_url),
+                       oauth_provider = CASE WHEN oauth_provider = 'local' THEN ? ELSE oauth_provider END
+                   WHERE id = ?""",
+                (clean_uid, display_name or user["name"], avatar_url, provider, user["id"]),
+            )
+            updated = query_one("SELECT * FROM users WHERE id = ?", (user["id"],))
+            assert updated is not None
+            ensure_roadmap(updated["id"])
+            sync_user_document_to_firestore(updated)
+            return updated
 
-    # New user: always default safely to 'student' (teacher/admin must be promoted server-side)
-    pw_hash = bcrypt.hashpw(clean_uid.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
-    safe_name = (display_name or clean_email.split("@")[0] or "EduBridge Learner")[:120]
-    execute_sql(
-        """INSERT INTO users (id, firebase_uid, name, email, password_hash, role, oauth_provider, avatar_url)
-           VALUES (?, ?, ?, ?, ?, 'student', ?, ?)""",
-        (clean_uid, clean_uid, safe_name, clean_email, pw_hash, provider, avatar_url),
-    )
-    created = query_one("SELECT * FROM users WHERE id = ?", (clean_uid,))
-    assert created is not None
-    ensure_roadmap(created["id"])
-    sync_user_document_to_firestore(created)
-    return created
+        # New user: always default safely to 'student' (teacher/admin must be promoted server-side)
+        pw_hash = bcrypt.hashpw(clean_uid.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+        safe_name = (display_name or clean_email.split("@")[0] or "EduBridge Learner")[:120]
+        try:
+            execute_sql(
+                """INSERT INTO users (id, firebase_uid, name, email, password_hash, role, oauth_provider, avatar_url)
+                   VALUES (?, ?, ?, ?, ?, 'student', ?, ?)""",
+                (clean_uid, clean_uid, safe_name, clean_email, pw_hash, provider, avatar_url),
+            )
+        except Exception:
+            raced = query_one("SELECT * FROM users WHERE firebase_uid = ? OR email = ?", (clean_uid, clean_email))
+            if not raced:
+                raise
+            return raced
+        created = query_one("SELECT * FROM users WHERE id = ?", (clean_uid,))
+        assert created is not None
+        ensure_roadmap(created["id"])
+        sync_user_document_to_firestore(created)
+        return created

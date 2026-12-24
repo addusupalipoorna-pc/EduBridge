@@ -5,7 +5,7 @@ import requests
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 
-from .db import check_db_health, init_db, new_id
+from .db import check_db_health, close_thread_db, init_db, new_id
 from .middleware.auth import validate_jwt_configuration
 from .middleware.consent import enforce_retention_cleanup
 from .middleware.security import general_limiter
@@ -30,7 +30,7 @@ from .routes.tutor import tutor_bp
 from .services.cloud_observability import emit_structured_log, get_observability_snapshot, record_custom_metric
 from .services.firebase_service import get_firebase_status
 from .services.gcp_service import get_gcp_config, validate_cloud_config
-from .services.gemini_service import get_ai_config_status, probe_ai_connection
+from .services.gemini_service import get_ai_config_status, probe_ai_connection, probe_vertex_ai_connection
 
 
 def _allowed_cors_origins() -> list[str]:
@@ -123,6 +123,7 @@ def create_app() -> Flask:
                 "service": "edubridge-ai-flask-backend",
                 "aiConfig": ai_cfg,
                 "aiProbe": probe_ai_connection() if probe else None,
+                "vertexProbe": probe_vertex_ai_connection() if probe else None,
                 "gcp": gcp_cfg,
                 "cloudConfigValid": cloud_validation["valid"],
                 "db": db_health,
@@ -204,6 +205,10 @@ def create_app() -> Flask:
     def handle_server_error(err):
         print(f"Unhandled Flask error: {err}")
         return jsonify({"error": "Something went wrong on the server."}), 500
+
+    @app.teardown_appcontext
+    def _cleanup_db(_exc=None):
+        close_thread_db()
 
     from .routes.notifications import start_local_reminder_scheduler
     start_local_reminder_scheduler(app)

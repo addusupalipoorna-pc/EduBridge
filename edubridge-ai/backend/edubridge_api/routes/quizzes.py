@@ -38,17 +38,52 @@ def list_quizzes():
             (g.user["id"],),
         )
     ]
-    attempts = [
-        {**a, "weak_concepts": json.loads(a.get("weak_concepts_json") or "[]")}
-        for a in query_all(
-            """SELECT a.*, q.subject, q.topic, q.difficulty
-               FROM ai_quiz_attempts a
-               JOIN ai_quizzes q ON q.id = a.quiz_id
-               WHERE a.user_id = ?
-               ORDER BY a.created_at DESC LIMIT 30""",
-            (g.user["id"],),
-        )
-    ]
+    raw_attempts = query_all(
+        """SELECT a.*, q.subject, q.topic, q.difficulty, q.questions_json
+           FROM ai_quiz_attempts a
+           JOIN ai_quizzes q ON q.id = a.quiz_id
+           WHERE a.user_id = ?
+           ORDER BY a.created_at DESC LIMIT 30""",
+        (g.user["id"],),
+    )
+    attempts = []
+    for a in raw_attempts:
+        q_list = json.loads(a.get("questions_json") or "[]")
+        ans_map = json.loads(a.get("answers_json") or "{}")
+        grading_list = json.loads(a.get("grading_details_json") or "[]")
+        open_idx = 0
+        breakdown = []
+        for q in q_list:
+            user_ans = ans_map.get(q.get("id"), "")
+            choices = q.get("choices") or []
+            sem_grade = None
+            if not choices or q.get("type") in ("short_answer", "application"):
+                if open_idx < len(grading_list) and isinstance(grading_list[open_idx], dict):
+                    sem_grade = grading_list[open_idx]
+                    is_correct = (sem_grade.get("score") or 0) >= 7
+                else:
+                    is_correct = _grade_open_answer(user_ans, q.get("correct_answer"))
+                open_idx += 1
+            else:
+                is_correct = str(user_ans).strip().lower() == str(q.get("correct_answer", "")).strip().lower()
+            breakdown.append(
+                {
+                    "id": q.get("id"),
+                    "type": q.get("type"),
+                    "prompt": q.get("prompt"),
+                    "choices": choices,
+                    "userAnswer": user_ans,
+                    "correctAnswer": q.get("correct_answer"),
+                    "isCorrect": is_correct,
+                    "explanation": q.get("explanation"),
+                    "concept": q.get("concept"),
+                    "semanticGrade": sem_grade,
+                }
+            )
+        attempt_item = {k: v for k, v in a.items() if k != "questions_json"}
+        attempt_item["weak_concepts"] = json.loads(a.get("weak_concepts_json") or "[]")
+        attempt_item["breakdown"] = breakdown
+        attempts.append(attempt_item)
     return jsonify({"quizzes": quizzes, "attempts": attempts, "aiConfig": get_ai_config_status()})
 
 

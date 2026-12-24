@@ -1,9 +1,5 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import Sidebar from "../components/Sidebar.jsx";
-import TopBar from "../components/TopBar.jsx";
-import ProfileModal from "../components/ProfileModal.jsx";
-import { useAuth } from "../auth/AuthContext.jsx";
 import { getYouTubeEmbedUrl } from "../utils/youtube.js";
 
 // ─── All 4 Roadmap Categories ──────────────────────────────────────────────────
@@ -624,10 +620,8 @@ function YoutubeIcon() {
   );
 }
 
-export default function Roadmaps() {
-  const { user } = useAuth();
+export default function RoadmapTracksPanel() {
   const navigate = useNavigate();
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
   const [expandedSubject, setExpandedSubject] = useState(null);
   const [activeVideo, setActiveVideo] = useState(null);
@@ -644,19 +638,9 @@ export default function Roadmaps() {
   );
 
   return (
-    <div className="min-h-screen flex bg-[#080B14] text-slate-100 selection:bg-violet-500/30 font-sans">
-      <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
-
-      <div className="flex-1 flex flex-col min-w-0 bg-[#080B14] relative overflow-hidden">
-        <TopBar title="Learning Roadmaps" onOpenProfile={() => setProfileModalOpen(true)} />
-
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-7 space-y-6 scroll-smooth">
-          {/* Header */}
-          <div className="pb-4 border-b border-slate-800/80">
-            <h1 className="font-display font-bold text-2xl text-white">
-              Learning Roadmaps
-            </h1>
-            <p className="text-xs text-slate-400 mt-1">
+    <div className="space-y-6">
+          <div className="pb-2 flex items-center justify-between gap-3 flex-wrap">
+            <p className="text-xs text-slate-400">
               {totalSubjects} subjects across 4 domains ·{" "}
               <span className="text-violet-400 font-semibold">{totalHours}+ hours</span> of curated content · 99 YouTube resources
             </p>
@@ -722,9 +706,18 @@ export default function Roadmaps() {
                       className="rounded-2xl bg-[#121829]/95 border border-slate-800 overflow-hidden hover:border-slate-700 transition-all duration-200"
                     >
                       {/* Subject Header (always visible) */}
-                      <button
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
                         onClick={() => setExpandedSubject(isExpanded ? null : key)}
-                        className="w-full flex items-center gap-4 p-4 text-left group"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setExpandedSubject(isExpanded ? null : key);
+                          }
+                        }}
+                        className="w-full flex items-center gap-4 p-4 text-left group cursor-pointer"
                       >
                         {/* Step Number */}
                         <div
@@ -772,7 +765,7 @@ export default function Roadmaps() {
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
                           </svg>
                         </div>
-                      </button>
+                      </div>
 
                       {/* Expanded Content */}
                       {isExpanded && (
@@ -927,11 +920,6 @@ export default function Roadmaps() {
               </div>
             </section>
           ))}
-        </main>
-      </div>
-
-      <ProfileModal isOpen={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
-
       {activeVideo && (
         <VideoPlayerModal
           video={activeVideo}

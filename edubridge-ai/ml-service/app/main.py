@@ -16,6 +16,7 @@ from .rag_engine import (
     extract_document_pages,
     extract_pdf_pages,
     extract_summary_and_concepts,
+    get_ml_ai_provider_status,
     retrieve_top_chunks,
 )
 from .retention_model import generate_forgetting_curve, get_model_registry_status, predict_retention_batch
@@ -102,10 +103,12 @@ class RagQueryRequest(BaseModel):
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
+    ai_status = get_ml_ai_provider_status()
     return {
         "ok": True,
         "service": "edubridge-ml-rag-service",
-        "gemini_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
+        "gemini_configured": ai_status["gemini_configured"],
+        "ai": ai_status,
     }
 
 

@@ -1,13 +1,112 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Plus, Trash2, Clock, BookOpen, CheckCircle2, History, Sparkles, Brain, CalendarClock } from "lucide-react";
+import { Plus, Trash2, Clock, BookOpen, CheckCircle2, History, Brain, CalendarClock, AlertCircle, Sparkles } from "lucide-react";
 import Sidebar from "../components/Sidebar.jsx";
 import TopBar from "../components/TopBar.jsx";
 import ProfileModal from "../components/ProfileModal.jsx";
 import { useTheme } from "../auth/ThemeContext.jsx";
 import { useToast } from "../components/ToastContext.jsx";
 import { api } from "../api/client";
+
+const COURSE_TOPIC_CATALOG = [
+  {
+    match: ["machine learning", "ml", "ai", "artificial intelligence"],
+    topics: [
+      "Linear Regression",
+      "Logistic Regression",
+      "Gradient Descent",
+      "Decision Trees & Random Forests",
+      "Overfitting & Regularization",
+      "Cross-Validation & Metrics",
+      "Support Vector Machines",
+      "K-Means Clustering",
+    ],
+  },
+  {
+    match: ["deep learning", "neural", "dl"],
+    topics: [
+      "Perceptron & Backpropagation",
+      "Activation Functions",
+      "Convolutional Neural Networks (CNN)",
+      "Recurrent Neural Networks & LSTM",
+      "Transformers & Self-Attention",
+      "Batch Normalization & Dropout",
+    ],
+  },
+  {
+    match: ["python"],
+    topics: [
+      "Functions & Return vs print()",
+      "Lists, Tuples, Sets & Dictionaries",
+      "List Comprehensions & Generators",
+      "Object-Oriented Programming",
+      "Exception Handling & File I/O",
+      "Decorators & AsyncIO",
+    ],
+  },
+  {
+    match: ["operating system", "os"],
+    topics: [
+      "Processes & Threads",
+      "CPU Scheduling Algorithms",
+      "Deadlocks & Banker's Algorithm",
+      "Mutex & Semaphores",
+      "Virtual Memory & Paging",
+      "Page Replacement Algorithms",
+    ],
+  },
+  {
+    match: ["data structure", "algorithm", "dsa"],
+    topics: [
+      "Arrays & Two Pointers",
+      "Stacks & Queues",
+      "Linked Lists",
+      "Trees & Binary Search Trees",
+      "Graphs (BFS & DFS)",
+      "Dynamic Programming",
+    ],
+  },
+  {
+    match: ["dbms", "database", "sql"],
+    topics: [
+      "ER Diagrams & Relational Schema",
+      "Normalization (1NF, 2NF, 3NF, BCNF)",
+      "SQL Joins & Subqueries",
+      "Transactions & ACID Properties",
+      "Indexing & B-Trees",
+    ],
+  },
+  {
+    match: ["network", "cn"],
+    topics: [
+      "OSI & TCP/IP Layers",
+      "IP Addressing & Subnetting",
+      "TCP vs UDP & Congestion Control",
+      "HTTP, DNS & TLS Handshake",
+    ],
+  },
+  {
+    match: ["c++", "cpp"],
+    topics: ["Pointers & References", "OOP & Inheritance", "STL Containers & Iterators", "Smart Pointers", "Templates"],
+  },
+  {
+    match: ["java"],
+    topics: ["JVM & Memory Model", "OOP & Interfaces", "Collections Framework", "Exception Handling", "Multithreading"],
+  },
+  {
+    match: ["javascript", "react", "web", "frontend"],
+    topics: ["Closures & Event Loop", "Promises & Async/Await", "React Hooks & State", "REST APIs & Auth"],
+  },
+];
+
+function getCourseTopicSuggestions(subjectName) {
+  const lower = String(subjectName || "").toLowerCase();
+  const hit = COURSE_TOPIC_CATALOG.find((entry) => entry.match.some((kw) => lower.includes(kw)));
+  return hit
+    ? hit.topics
+    : ["Core Concepts & Definitions", "Key Formulas & Examples", "Common Mistakes & Edge Cases", "Practice Problems"];
+}
 
 export default function StudyTracker() {
   const { theme } = useTheme();
@@ -32,6 +131,8 @@ export default function StudyTracker() {
   const [topicConfidence, setTopicConfidence] = useState(3);
   const [topicMinutes, setTopicMinutes] = useState(30);
   const [topicNotes, setTopicNotes] = useState("");
+  const [markWeak, setMarkWeak] = useState(false);
+  const [topicFilter, setTopicFilter] = useState("all");
 
   const [sessionTopicId, setSessionTopicId] = useState("");
   const [sessionMinutes, setSessionMinutes] = useState(25);
@@ -105,18 +206,23 @@ export default function StudyTracker() {
         chapterId: topicChapterId || null,
         title: topicTitle,
         difficulty: topicDifficulty,
-        confidenceLevel: topicConfidence,
+        confidenceLevel: markWeak ? Math.min(topicConfidence, 2) : topicConfidence,
         studyMinutes: topicMinutes,
         notes: topicNotes,
+        markWeak,
       });
       setTopicTitle("");
       setTopicNotes("");
+      setMarkWeak(false);
       if (res?.topic?.id) {
         setSessionTopicId(res.topic.id);
       }
       toast({
-        title: "Topic tracked (+15 XP)",
-        description: "Initial session saved & Day 1/3/7/14/30 delayed recall scheduled!",
+        title: markWeak || topicConfidence <= 2 ? "Weak topic saved for pending recall (+15 XP)" : "Topic tracked (+15 XP)",
+        description:
+          markWeak || topicConfidence <= 2
+            ? "Queued in Pending Recall & Revision Planner (Today) plus Day 1/3/7/14/30 checkpoints!"
+            : "Initial session saved & Day 1/3/7/14/30 delayed recall scheduled!",
         type: "success",
       });
       loadTracker();
@@ -154,7 +260,10 @@ export default function StudyTracker() {
         studyTopicId: topic.id,
         durationMinutes: minutes,
         sessionType: type,
-        confidenceLevel: Math.min(5, (topic.confidence_level || 3) + (type === "revision" ? 1 : 0)),
+        confidenceLevel:
+          type === "revision"
+            ? Math.max(3, Math.min(5, (topic.confidence_level || 3) + 1))
+            : topic.confidence_level || 3,
         notes: `Quick ${type} check on ${topic.title}`,
       });
       toast({ title: `Logged +${minutes}m ${type} for ${topic.title}`, type: "success" });
@@ -184,10 +293,27 @@ export default function StudyTracker() {
     }
   }
 
-  const visibleTopics =
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const isPendingRecall = (t) =>
+    t.status !== "mastered" && ((t.confidence_level || 3) <= 2 || (t.next_revision_at && t.next_revision_at <= todayIso));
+
+  const subjectFiltered =
     selectedSubjectId === "all"
       ? data.topics
       : data.topics.filter((t) => t.subject_id === selectedSubjectId);
+
+  const pendingRecallCount = subjectFiltered.filter(isPendingRecall).length;
+  const masteredCount = subjectFiltered.filter((t) => t.status === "mastered").length;
+
+  const visibleTopics =
+    topicFilter === "pending"
+      ? subjectFiltered.filter(isPendingRecall)
+      : topicFilter === "mastered"
+      ? subjectFiltered.filter((t) => t.status === "mastered")
+      : subjectFiltered;
+
+  const selectedTopicSubject = data.subjects.find((s) => s.id === topicSubjectId);
+  const suggestedTopics = getCourseTopicSuggestions(selectedTopicSubject?.name);
 
   const cardCls = `rounded-3xl p-5 border transition-colors ${
     isLight ? "bg-white border-slate-200 shadow-xs" : "bg-[#0F1526]/95 border-slate-800"
@@ -198,9 +324,9 @@ export default function StudyTracker() {
   }`;
 
   return (
-    <div className={`min-h-screen flex font-sans ${isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"}`}>
+    <div className={`h-screen h-[100dvh] overflow-hidden flex font-sans ${isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"}`}>
       <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <TopBar title="Smart Learning Tracker" onOpenProfile={() => setProfileModalOpen(true)} />
 
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-7 space-y-6 max-w-6xl w-full mx-auto">
@@ -210,7 +336,7 @@ export default function StudyTracker() {
                 Subjects, Chapters & Study Sessions
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                Every study duration, confidence rating, difficulty level, and revision note feeds directly into Retention AI, Delayed Recall, and Revision Planner.
+                Every study duration, confidence rating, difficulty level, and revision note feeds directly into Retention AI and Revision Planner.
               </p>
             </div>
             <div className="flex gap-2">
@@ -268,7 +394,7 @@ export default function StudyTracker() {
                   : "bg-[#121829] border-slate-800 text-slate-400"
               }`}
             >
-              All Subjects ({data.topics.length})
+              All Subjects ({data.subjects.length})
             </button>
             {data.subjects.map((s) => (
               <button
@@ -363,6 +489,55 @@ export default function StudyTracker() {
                 placeholder="Topic title (e.g., Banker's Algorithm)"
                 className={inputCls}
               />
+              {data.subjects.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                    <Sparkles className="h-3 w-3 text-cyan-400" />
+                    Suggested {selectedTopicSubject?.name || "Course"} Topics (click to select)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {suggestedTopics.map((sug) => (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => setTopicTitle(sug)}
+                        className={`px-2 py-1 rounded-lg text-[11px] border transition-colors cursor-pointer ${
+                          topicTitle === sug
+                            ? "bg-cyan-500/20 border-cyan-500/50 text-cyan-400 font-semibold"
+                            : isLight
+                            ? "bg-slate-50 border-slate-200 text-slate-600 hover:border-cyan-400"
+                            : "bg-[#080B14] border-slate-800 text-slate-300 hover:border-cyan-500/40"
+                        }`}
+                      >
+                        {sug}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !markWeak;
+                  setMarkWeak(next);
+                  if (next) setTopicConfidence(1);
+                }}
+                className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between transition-all cursor-pointer ${
+                  markWeak || topicConfidence <= 2
+                    ? "bg-rose-500/15 border-rose-500/40 text-rose-400"
+                    : isLight
+                    ? "bg-slate-50 border-slate-200 text-slate-600 hover:border-rose-300"
+                    : "bg-[#080B14] border-slate-800 text-slate-300 hover:border-rose-500/40"
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  Mark as Weak Topic (Needs Pending Recall)
+                </span>
+                <span className="text-[10px] font-mono uppercase">
+                  {markWeak || topicConfidence <= 2 ? "Weak · Due Today" : "Optional"}
+                </span>
+              </button>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="text-[10px] text-slate-400 block mb-1">Difficulty</label>
@@ -442,7 +617,33 @@ export default function StudyTracker() {
 
           {/* Tracked Topics Grid */}
           <div className={cardCls}>
-            <h3 className="font-display font-bold text-sm mb-4">Tracked Topics ({visibleTopics.length})</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="font-display font-bold text-sm">Tracked Topics ({visibleTopics.length})</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: "all", label: `All (${subjectFiltered.length})` },
+                  { id: "pending", label: `Weak & Pending Recall (${pendingRecallCount})` },
+                  { id: "mastered", label: `Mastered (${masteredCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setTopicFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all cursor-pointer ${
+                      topicFilter === tab.id
+                        ? tab.id === "pending"
+                          ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
+                          : "bg-violet-600 text-white border-violet-500"
+                        : isLight
+                        ? "bg-slate-50 border-slate-200 text-slate-600"
+                        : "bg-[#080B14] border-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             {visibleTopics.length === 0 ? (
               <p className="text-xs text-slate-400 py-6 text-center">No topics tracked yet. Enter a topic title in Step 2 above and click Save Topic!</p>
             ) : (
@@ -477,10 +678,12 @@ export default function StudyTracker() {
                               className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                                 t.status === "mastered"
                                   ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                                  : isPendingRecall(t)
+                                  ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
                                   : "bg-amber-500/10 text-amber-400 border-amber-500/30"
                               }`}
                             >
-                              {t.status}
+                              {t.status === "mastered" ? "mastered" : isPendingRecall(t) ? "weak · pending recall" : t.status}
                             </span>
                           </div>
                           <h4 className={`font-semibold text-sm mt-2 ${isLight ? "text-slate-900" : "text-white"}`}>{t.title}</h4>
@@ -501,12 +704,22 @@ export default function StudyTracker() {
                           <span>Time: <strong>{t.total_study_minutes}m</strong></span>
                           <span>Revisions: <strong>{t.revision_count}</strong></span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <button
                             onClick={() => handleQuickLog(t, "revision", 25)}
-                            className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 font-semibold text-[11px]"
+                            className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 font-semibold text-[11px]"
                           >
-                            +25m Revision
+                            Recall Now (+25m)
+                          </button>
+                          <button
+                            onClick={() =>
+                              navigate(
+                                `/quizzes?topic=${encodeURIComponent(t.title)}&subject=${encodeURIComponent(sub?.name || "")}&purpose=delayed_recall`
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-400 hover:bg-cyan-500/25 font-semibold text-[11px]"
+                          >
+                            Recall Quiz
                           </button>
                           <button
                             onClick={() => handleToggleMastered(t)}

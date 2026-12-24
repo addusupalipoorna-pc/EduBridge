@@ -38,13 +38,17 @@ export default function QuizStudio() {
   const [searchParams] = useSearchParams();
   const isLight = theme === "light";
 
-  const [subject, setSubject] = useState("Python Programming");
+  const [subject, setSubject] = useState(searchParams.get("subject") || "Python Programming");
   const [chapter, setChapter] = useState("Functions & Scope");
-  const [topic, setTopic] = useState("Return Statement vs print()");
+  const [topic, setTopic] = useState(searchParams.get("topic") || "Return Statement vs print()");
   const [difficulty, setDifficulty] = useState("medium");
   const [questionCount, setQuestionCount] = useState(5);
   const [questionTypes, setQuestionTypes] = useState(["mcq"]);
-  const [assessmentPurpose, setAssessmentPurpose] = useState("practice");
+  const [assessmentPurpose, setAssessmentPurpose] = useState(
+    ["practice", "diagnostic", "delayed_recall", "exam_prep"].includes(searchParams.get("purpose"))
+      ? searchParams.get("purpose")
+      : "practice"
+  );
   const [studyTopicId, setStudyTopicId] = useState("");
   const [trackedTopics, setTrackedTopics] = useState([]);
   const [trackedSubjects, setTrackedSubjects] = useState([]);
@@ -60,6 +64,8 @@ export default function QuizStudio() {
   const [reviewFilter, setReviewFilter] = useState("all"); // all | correct | wrong
   const [reviewSearch, setReviewSearch] = useState("");
   const [showHistory, setShowHistory] = useState(false);
+  const [selectedAttempt, setSelectedAttempt] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState("all");
   const [generating, setGenerating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -115,10 +121,8 @@ export default function QuizStudio() {
       setActiveQuiz(res.quiz);
       if (res.aiConfig) setAiConfig(res.aiConfig);
       toast({
-        title: res.isLiveGemini ? "Gemini Quiz Generated" : "Local Grounded Quiz Generated",
-        description: `${res.quiz.questions.length} validated questions ready (${res.aiProvider}${
-          res.fallbackReason ? ` · ${res.fallbackReason}` : ""
-        }).`,
+        title: res.isLiveGemini ? "AI Quiz Generated" : "Local Grounded Quiz Generated",
+        description: `${res.quiz.questions.length} validated questions ready.`,
         type: "ai",
       });
       loadInitial();
@@ -224,10 +228,10 @@ export default function QuizStudio() {
   });
 
   return (
-    <div className={`min-h-screen flex font-sans ${isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"}`}>
+    <div className={`h-screen h-[100dvh] overflow-hidden flex font-sans ${isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"}`}>
       <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
-      <div className="flex-1 flex flex-col min-w-0">
-        <TopBar title="Gemini AI Quiz Studio" onOpenProfile={() => setProfileModalOpen(true)} />
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <TopBar title="AI Quiz Studio" onOpenProfile={() => setProfileModalOpen(true)} />
 
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-7 space-y-6 max-w-6xl w-full mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -256,7 +260,7 @@ export default function QuizStudio() {
                 <span>{showHistory ? "Hide Past Attempts" : `Quiz History (${history.attempts.length})`}</span>
               </button>
               <span
-                title={aiConfig.statusLabel || ""}
+                title={aiConfig.status === "connected" ? "Adaptive AI Ready" : "Local Adaptive Mode"}
                 className={`text-[11px] font-mono px-3 py-1 rounded-full border ${
                   aiConfig.status === "connected"
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
@@ -265,7 +269,7 @@ export default function QuizStudio() {
                     : "bg-cyan-500/10 text-cyan-400 border-cyan-500/30"
                 }`}
               >
-                {aiConfig.statusLabel || "Local Grounded Fallback (No Gemini API Key)"}
+                {aiConfig.status === "connected" ? "Adaptive AI Ready" : "Local Adaptive Mode"}
               </span>
             </div>
           </div>
@@ -790,7 +794,7 @@ export default function QuizStudio() {
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <span className="text-[10px] font-mono uppercase text-violet-400">
                                         {graded.semanticGrade.grading_method === "gemini_semantic"
-                                          ? "Automated Gemini Semantic Estimate"
+                                          ? "Automated AI Semantic Estimate"
                                           : "Deterministic Rubric Estimate"}{" "}
                                         · {graded.semanticGrade.score}/{graded.semanticGrade.max_score} ({graded.semanticGrade.correctness})
                                       </span>
@@ -902,41 +906,187 @@ export default function QuizStudio() {
                 <p className="text-xs text-slate-400">No quizzes submitted yet.</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {history.attempts.map((a) => (
-                    <div
-                      key={a.id}
-                      className={`p-3.5 rounded-2xl border text-xs flex flex-col justify-between gap-2 ${
-                        isLight ? "bg-slate-50 border-slate-200" : "bg-[#080B14]/70 border-slate-800"
-                      }`}
-                    >
-                      <div>
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="font-mono text-[10px] uppercase text-violet-400 truncate">{a.subject}</span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <strong className={`font-mono text-sm ${a.score_pct >= 70 ? "text-emerald-400" : "text-amber-400"}`}>
-                              {a.score_pct}%
-                            </strong>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteAttempt(a.id)}
-                              title="Delete quiz attempt"
-                              aria-label={`Delete quiz attempt ${a.topic}`}
-                              className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                  {history.attempts.map((a) => {
+                    const isSelected = selectedAttempt?.id === a.id;
+                    return (
+                      <div
+                        key={a.id}
+                        onClick={() => {
+                          setSelectedAttempt(isSelected ? null : a);
+                          setHistoryFilter("all");
+                        }}
+                        className={`p-3.5 rounded-2xl border text-xs flex flex-col justify-between gap-2 cursor-pointer transition-all ${
+                          isSelected
+                            ? "border-violet-500 bg-violet-500/10 shadow-sm"
+                            : isLight
+                            ? "bg-slate-50 border-slate-200 hover:border-violet-300"
+                            : "bg-[#080B14]/70 border-slate-800 hover:border-violet-500/40"
+                        }`}
+                      >
+                        <div>
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="font-mono text-[10px] uppercase text-violet-400 truncate">{a.subject}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <strong className={`font-mono text-sm ${a.score_pct >= 70 ? "text-emerald-400" : "text-amber-400"}`}>
+                                {a.score_pct}%
+                              </strong>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (selectedAttempt?.id === a.id) setSelectedAttempt(null);
+                                  handleDeleteAttempt(a.id);
+                                }}
+                                title="Delete quiz attempt"
+                                aria-label={`Delete quiz attempt ${a.topic}`}
+                                className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
+                          <p className="font-semibold mt-1 truncate">{a.topic}</p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {a.correct_count}/{a.total_count} correct · {a.time_taken_seconds}s
+                          </p>
                         </div>
-                        <p className="font-semibold mt-1 truncate">{a.topic}</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          {a.correct_count}/{a.total_count} correct · {a.time_taken_seconds}s
-                        </p>
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {String(a.created_at || "").slice(0, 16).replace("T", " ")}
+                          </span>
+                          <span className="text-[10px] font-semibold text-violet-400">
+                            {isSelected ? "Viewing Details ▲" : "View Answers →"}
+                          </span>
+                        </div>
                       </div>
-                      <span className="text-[10px] font-mono text-slate-500">
-                        {String(a.created_at || "").slice(0, 16).replace("T", " ")}
-                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Selected Past Attempt Full Question-by-Question Review */}
+              {selectedAttempt && (
+                <div
+                  className={`mt-5 pt-5 border-t space-y-4 ${
+                    isLight ? "border-slate-200" : "border-slate-800"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase text-violet-400">
+                        {selectedAttempt.subject} · {selectedAttempt.difficulty}
+                      </p>
+                      <h4 className="font-display font-bold text-base">
+                        {selectedAttempt.topic} — {selectedAttempt.score_pct}% ({selectedAttempt.correct_count}/
+                        {selectedAttempt.total_count} correct)
+                      </h4>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {[
+                        { id: "all", label: `All (${(selectedAttempt.breakdown || []).length})` },
+                        {
+                          id: "wrong",
+                          label: `Wrong (${(selectedAttempt.breakdown || []).filter((b) => !b.isCorrect).length})`,
+                        },
+                        {
+                          id: "correct",
+                          label: `Correct (${(selectedAttempt.breakdown || []).filter((b) => b.isCorrect).length})`,
+                        },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setHistoryFilter(tab.id)}
+                          className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border cursor-pointer ${
+                            historyFilter === tab.id
+                              ? tab.id === "wrong"
+                                ? "bg-rose-500/20 text-rose-400 border-rose-500/40"
+                                : "bg-violet-600 text-white border-violet-500"
+                              : isLight
+                              ? "bg-white border-slate-200 text-slate-600"
+                              : "bg-[#080B14] border-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAttempt(null)}
+                        className="text-xs text-slate-400 hover:text-slate-200 ml-2 cursor-pointer"
+                      >
+                        Close Review ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {!(selectedAttempt.breakdown || []).length ? (
+                    <p className="text-xs text-slate-400">No question details available for this attempt.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {(selectedAttempt.breakdown || [])
+                        .filter((item) =>
+                          historyFilter === "wrong" ? !item.isCorrect : historyFilter === "correct" ? item.isCorrect : true
+                        )
+                        .map((item, idx) => (
+                          <div
+                            key={item.id || idx}
+                            className={`p-4 rounded-2xl border text-xs space-y-2 ${
+                              item.isCorrect
+                                ? isLight
+                                  ? "bg-emerald-50/60 border-emerald-200"
+                                  : "bg-emerald-500/5 border-emerald-500/30"
+                                : isLight
+                                ? "bg-rose-50/70 border-rose-200"
+                                : "bg-rose-500/5 border-rose-500/30"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-mono text-[10px] uppercase text-slate-400">
+                                Q{idx + 1} · {item.type || "question"} {item.concept ? `· ${item.concept}` : ""}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                  item.isCorrect
+                                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                                    : "bg-rose-500/15 text-rose-400 border-rose-500/30"
+                                }`}
+                              >
+                                {item.isCorrect ? "✓ Correct" : "✗ Wrong"}
+                              </span>
+                            </div>
+                            <p className="font-semibold text-sm">{item.prompt}</p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              <div
+                                className={`p-2.5 rounded-xl border ${
+                                  item.isCorrect
+                                    ? "border-emerald-500/30 bg-emerald-500/10"
+                                    : "border-rose-500/30 bg-rose-500/10"
+                                }`}
+                              >
+                                <span className="block text-[10px] font-mono uppercase text-slate-400 mb-0.5">
+                                  Your Answer
+                                </span>
+                                <span className={item.isCorrect ? "text-emerald-400 font-semibold" : "text-rose-400 font-semibold"}>
+                                  {item.userAnswer || "(No answer submitted)"}
+                                </span>
+                              </div>
+                              <div className="p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10">
+                                <span className="block text-[10px] font-mono uppercase text-slate-400 mb-0.5">
+                                  Correct Answer
+                                </span>
+                                <span className="text-emerald-400 font-semibold">{item.correctAnswer}</span>
+                              </div>
+                            </div>
+                            {item.explanation && (
+                              <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
+                                <strong className="text-slate-300">Explanation:</strong> {item.explanation}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

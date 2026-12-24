@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Mic, MicOff, Volume2, VolumeX, Plus, MessageSquare } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Plus, MessageSquare, Sparkles } from "lucide-react";
 import Sidebar from "../components/Sidebar.jsx";
 import TopBar from "../components/TopBar.jsx";
 import ProfileModal from "../components/ProfileModal.jsx";
@@ -209,14 +209,14 @@ export default function AiTutorPage() {
 
   return (
     <div
-      className={`min-h-screen flex font-sans transition-colors duration-300 ${
+      className={`h-screen h-[100dvh] overflow-hidden flex font-sans transition-colors duration-300 ${
         isLight ? "bg-[#F8FAFC] text-slate-800" : "bg-[#080B14] text-slate-100"
       }`}
     >
       <Sidebar onOpenProfile={() => setProfileModalOpen(true)} />
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <TopBar title="AI Tutor Copilot" onOpenProfile={() => setProfileModalOpen(true)} />
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <TopBar title="AI Tutor" onOpenProfile={() => setProfileModalOpen(true)} />
 
         <main className="flex-1 overflow-hidden p-4 md:p-6 flex flex-col gap-4 max-w-6xl w-full mx-auto">
           {/* Top Control Bar */}
@@ -308,7 +308,7 @@ export default function AiTutorPage() {
               </button>
 
               <span
-                title={aiConfig.statusLabel || ""}
+                title={aiConfig.status === "connected" ? "Adaptive AI Ready" : "Local Adaptive Mode"}
                 className={`text-[10px] font-mono px-2.5 py-1 rounded-full border ${
                   aiConfig.status === "connected"
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
@@ -318,11 +318,11 @@ export default function AiTutorPage() {
                 }`}
               >
                 {aiConfig.status === "connected"
-                  ? `Gemini (${aiConfig.geminiModel})`
+                  ? "Adaptive AI Tutor"
                   : aiConfig.status === "quota_exceeded"
-                  ? "Quota Fallback (Local)"
+                  ? "Local Fallback Mode"
                   : aiConfig.status === "unavailable"
-                  ? "Offline Fallback (Local)"
+                  ? "Offline Local Mode"
                   : "Local Grounded Engine"}
               </span>
             </div>
@@ -556,14 +556,8 @@ function TutorMessageBubble({ m, isLight }) {
                   }`}
                 >
                   {m.isLiveGemini
-                    ? `Live Gemini (${m.aiProvider})`
-                    : `Local Grounded Fallback${
-                        m.fallbackReason === "quota_exceeded"
-                          ? " · Quota Reached"
-                          : m.fallbackReason === "not_configured"
-                          ? " · No Key"
-                          : ""
-                      }`}
+                    ? "Adaptive AI"
+                    : "Local Grounded Fallback"}
                 </span>
               </div>
             )}

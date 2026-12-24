@@ -46,7 +46,7 @@ class SlidingWindowLimiter:
 
 
 general_limiter = SlidingWindowLimiter(
-    400, 15 * 60, "Too many requests from this client. Please try again shortly."
+    2000, 15 * 60, "Too many requests from this client. Please try again shortly."
 )
 ai_limiter = SlidingWindowLimiter(
     60, 5 * 60, "AI request rate limit reached. Please wait a moment before sending more prompts."

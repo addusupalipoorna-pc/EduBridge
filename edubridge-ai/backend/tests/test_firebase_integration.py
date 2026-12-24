@@ -317,3 +317,46 @@ def test_github_firebase_auth_new_returning_and_private_email(app_client):
         r4 = app_client.post("/api/auth/firebase/session", json={"idToken": gh_token_no_email})
         assert r4.status_code == 200
         assert r4.get_json()["user"]["id"] == r3.get_json()["user"]["id"]
+
+
+def test_backend_direct_github_oauth_callback_and_state(app_client):
+    from urllib.parse import parse_qs, urlparse
+
+    class _FakeRes:
+        def __init__(self, payload, ok=True):
+            self._payload = payload
+            self.ok = ok
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._payload
+
+    with patch.dict(os.environ, {"GITHUB_CLIENT_ID": "test-gh-client", "GITHUB_CLIENT_SECRET": "test-gh-secret"}):
+        start_res = app_client.get("/api/auth/github?role=teacher")
+        assert start_res.status_code == 302
+        loc = urlparse(start_res.headers["Location"])
+        qs = parse_qs(loc.query)
+        state = qs["state"][0]
+        assert qs["client_id"][0] == "test-gh-client"
+
+        def _fake_post(url, **kwargs):
+            return _FakeRes({"access_token": "gho_mock_token"})
+
+        def _fake_get(url, **kwargs):
+            if url == "https://api.github.com/user":
+                return _FakeRes({"id": 778899, "login": "gh-learner", "name": "GitHub Scholar", "email": None, "avatar_url": "https://example.com/a.png"})
+            return _FakeRes([{"email": "gh_scholar@test.local", "primary": True, "verified": True}])
+
+        with patch("edubridge_api.routes.auth.requests.post", side_effect=_fake_post), patch(
+            "edubridge_api.routes.auth.requests.get", side_effect=_fake_get
+        ):
+            cb_res = app_client.get(f"/api/auth/github/callback?code=abc123&state={state}")
+            assert cb_res.status_code == 302
+            cb_loc = cb_res.headers["Location"]
+            assert "/auth/callback?" in cb_loc
+            assert "provider=github" in cb_loc
+
+            # Replayed OAuth state must be rejected
+            replay = app_client.get(f"/api/auth/github/callback?code=abc123&state={state}")
+            assert replay.status_code == 302
+            assert "Invalid" in replay.headers["Location"]
